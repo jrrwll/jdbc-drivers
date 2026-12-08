@@ -85,9 +85,22 @@ class SqlQueryTest {
     }
 
     @Test
+    void validatesMatchArgumentsAndPreservesOrdinaryText() throws Exception {
+        SqlQuery query = SqlQuery.parse("select name from records where match(name, 'x') or name = 'MATCH(y, z)'");
+        String dsl = org.dreamcat.common.json.JsonUtil.toJson(query.body.get("query"));
+        assertTrue(dsl.contains("\"match\":{\"name\":\"x\"}"), dsl);
+        assertTrue(dsl.contains("\"term\":{\"name\":\"MATCH(y, z)\"}"), dsl);
+        assertThrows(SQLException.class, () -> SqlQuery.parse("select name from records where match(name)"));
+        assertThrows(SQLException.class, () -> SqlQuery.parse("select name from records where match(name, 3)"));
+        assertThrows(SQLException.class, () -> SqlQuery.parse("select name from records where match('name', 'x')"));
+    }
+
+    @Test
     void rejectsUnsupportedSql() {
         String[] examples = {
-                "select count(*) from records",
+                "select count(score) from records",
+                "select count(distinct 1) from records",
+                "select score, count(*) from records",
                 "select a from records join other on records.id = other.id",
                 "select distinct a from records",
                 "select a from records group by a",

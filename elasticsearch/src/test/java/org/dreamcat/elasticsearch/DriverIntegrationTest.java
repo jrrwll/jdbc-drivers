@@ -22,8 +22,10 @@ import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -305,6 +307,8 @@ class DriverIntegrationTest {
                 assertEquals("some_index", columns.getString("TABLE_NAME"));
                 assertTrue(columns.next());
                 assertEquals("score", columns.getString("COLUMN_NAME"));
+                assertTrue(columns.next());
+                assertEquals("_source", columns.getString("COLUMN_NAME"));
                 assertFalse(columns.next());
             }
         }
@@ -352,6 +356,206 @@ class DriverIntegrationTest {
             assertTrue(tables.next());
             assertEquals("other", tables.getString("TABLE_NAME"));
             assertFalse(tables.next());
+        }
+    }
+
+    @Test
+    void countsMatchingDocumentsUsingTheSameWhereTranslation() throws Exception {
+        AtomicReference<String> countResponse = new AtomicReference<>("{\"count\":4294967296,\"_shards\":{\"failed\":0}}");
+        server.createContext("/records/_count", exchange -> {
+            assertEquals("POST", exchange.getRequestMethod());
+            ByteArrayOutputStream request = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
+            reply(exchange, countResponse.get());
+        });
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                PreparedStatement prepared = connection.prepareStatement(
+                        "SELECT count(1) AS total FROM records r WHERE r.score >= ?")) {
+            statement.setMaxRows(1);
+            try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM records")) {
+                assertEquals(Types.BIGINT, rows.getMetaData().getColumnType(1));
+                assertEquals(Long.class.getName(), rows.getMetaData().getColumnClassName(1));
+                assertEquals(ResultSetMetaData.columnNoNulls, rows.getMetaData().isNullable(1));
+                assertTrue(rows.next());
+                assertEquals(4294967296L, rows.getLong("COUNT(*)"));
+                assertFalse(rows.next());
+                assertEquals("{\"query\":{\"match_all\":{}}}", JsonUtil.toJson(body.get()));
+            }
+            countResponse.set("{\"count\":0,\"_shards\":{\"failed\":0}}");
+            prepared.setInt(1, 40);
+            try (ResultSet rows = prepared.executeQuery()) {
+                assertEquals("total", rows.getMetaData().getColumnLabel(1));
+                assertTrue(rows.next());
+                assertEquals(0L, rows.getObject("total"));
+                assertFalse(rows.next());
+                assertEquals("{\"query\":{\"range\":{\"score\":{\"gte\":40}}}}", JsonUtil.toJson(body.get()));
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM records LIMIT 1 OFFSET 1")) {
+                assertEquals(Types.BIGINT, rows.getMetaData().getColumnType(1));
+                assertFalse(rows.next());
+            }
+            countResponse.set("{\"count\":0,\"_shards\":{\"failed\":1}}");
+            assertThrows(SQLException.class, () -> statement.executeQuery("SELECT COUNT(*) FROM records"));
+        }
+    }
+
+    @Test
+    void adaptsWhereFieldsToKeywordOrTextMappings() throws Exception {
+        AtomicInteger mappingRequests = new AtomicInteger();
+        server.createContext("/people/_mapping", exchange -> {
+            mappingRequests.incrementAndGet();
+            reply(exchange, "{\"people\":{\"mappings\":{\"properties\":{"
+                    + "\"name\":{\"type\":\"text\",\"fields\":{\"raw\":{\"type\":\"keyword\"},"
+                    + "\"keyword\":{\"type\":\"keyword\"}}},"
+                    + "\"handle\":{\"type\":\"keyword\",\"fields\":{\"analyzed\":{\"type\":\"text\"}}},"
+                    + "\"profile\":{\"properties\":{\"name\":{\"type\":\"text\",\"fields\":{"
+                    + "\"keyword\":{\"type\":\"keyword\",\"index\":false},\"exact\":{\"type\":\"keyword\"}}}}}"
+                    + "}}}}");
+        });
+        server.createContext("/people/_count", exchange -> {
+            ByteArrayOutputStream request = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
+            reply(exchange, "{\"count\":1}");
+        });
+        try (Connection connection = DriverManager.getConnection(url);
+                PreparedStatement statement = connection.prepareStatement("SELECT COUNT(1) FROM people p WHERE "
+                        + "(p.name = ? OR p.profile.name IN ('Ada', 'Lin')) AND p.name != 'Lee' "
+                        + "AND p.name <> 'Li' AND p.handle = 'ada' AND p.name NOT IN ('Lin') "
+                        + "AND p.name LIKE 'a%' AND p.handle NOT LIKE 'lin_' AND p.name.raw LIKE 'Ad%'")) {
+            statement.setString(1, "Ada");
+            try (ResultSet rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(1L, rows.getLong(1));
+            }
+            assertEquals(1, mappingRequests.get());
+            String query = JsonUtil.toJson(body.get().get("query"));
+            assertTrue(query.contains("\"term\":{\"name.keyword\":\"Ada\"}"), query);
+            assertTrue(query.contains("\"terms\":{\"profile.name.exact\":[\"Ada\",\"Lin\"]}"), query);
+            assertTrue(query.contains("\"term\":{\"name.keyword\":\"Lee\"}"), query);
+            assertTrue(query.contains("\"term\":{\"name.keyword\":\"Li\"}"), query);
+            assertTrue(query.contains("\"term\":{\"handle\":\"ada\"}"), query);
+            assertTrue(query.contains("\"terms\":{\"name.keyword\":[\"Lin\"]}"), query);
+            assertTrue(query.contains("\"exists\":{\"field\":\"name.keyword\"}"), query);
+            assertTrue(query.contains("\"wildcard\":{\"name\":\"a*\"}"), query);
+            assertTrue(query.contains("\"exists\":{\"field\":\"handle.analyzed\"}"), query);
+            assertTrue(query.contains("\"wildcard\":{\"handle.analyzed\":\"lin?\"}"), query);
+            assertTrue(query.contains("\"wildcard\":{\"name.raw\":\"Ad*\"}"), query);
+        }
+    }
+
+    @Test
+    void sortsMappedColumnsAndReadsAliasedMultiFieldValuesAndScores() throws Exception {
+        AtomicInteger mappingRequests = new AtomicInteger();
+        server.createContext("/people/_mapping", exchange -> {
+            mappingRequests.incrementAndGet();
+            reply(exchange, "{\"people\":{\"mappings\":{\"properties\":{"
+                    + "\"name\":{\"type\":\"text\",\"fields\":{\"keyword\":{\"type\":\"keyword\"}}},"
+                    + "\"message\":{\"type\":\"keyword\",\"fields\":{\"analyzed\":{\"type\":\"text\"}}},"
+                    + "\"age\":{\"type\":\"integer\"},"
+                    + "\"tag\":{\"type\":\"text\",\"fields\":{\"keyword\":{\"type\":\"keyword\",\"doc_values\":false},"
+                    + "\"raw\":{\"type\":\"keyword\",\"index\":false}}}"
+                    + "}}}}");
+        });
+        server.createContext("/people/_search", exchange -> {
+            ByteArrayOutputStream request = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
+            reply(exchange, "{\"hits\":{\"hits\":["
+                    + "{\"_score\":1.25,\"_source\":{\"name\":\"Ada\"},\"fields\":{\"name.keyword\":[\"ada\"]}},"
+                    + "{\"_score\":1.0,\"_source\":{\"name\":[\"Ada\",\"Lin\"]},"
+                    + "\"fields\":{\"name.keyword\":[\"ada\",\"lin\"]}},"
+                    + "{\"_score\":0.5,\"_source\":{\"name\":\"Long name\"}}]}}");
+        });
+        try (Connection connection = DriverManager.getConnection(url);
+                PreparedStatement statement = connection.prepareStatement(
+                        "SELECT p.name AS display_name, p.name.keyword AS \"Exact Name\", _score AS rank_score "
+                                + "FROM people p WHERE (mAtCh /* search */ (p.message, ?) AND p.age >= 18) "
+                                + "AND match_phrase(p.message, ?) "
+                                + "ORDER BY display_name, \"Exact Name\", p.tag, rank_score DESC, p.age")) {
+            statement.setString(1, "it's MATCH(message, 'text')");
+            statement.setString(2, "connection timeout");
+            try (ResultSet rows = statement.executeQuery()) {
+                assertEquals("name.keyword", rows.getMetaData().getColumnName(2));
+                assertEquals("Exact Name", rows.getMetaData().getColumnLabel(2));
+                assertEquals(Types.DOUBLE, rows.getMetaData().getColumnType(3));
+                assertEquals(2, rows.findColumn("exact name"));
+                assertTrue(rows.next());
+                assertEquals("Ada", rows.getString("display_name"));
+                assertEquals("ada", rows.getString("Exact Name"));
+                assertEquals(1.25, rows.getDouble("rank_score"));
+                assertTrue(rows.next());
+                assertEquals(java.util.Arrays.asList("ada", "lin"), rows.getObject(2));
+                assertTrue(rows.next());
+                assertNull(rows.getObject(2));
+                assertFalse(rows.next());
+            }
+            assertEquals(1, mappingRequests.get());
+            assertEquals("[\"name.keyword\"]", JsonUtil.toJson(body.get().get("fields")));
+            assertEquals(true, body.get().get("track_scores"));
+            assertEquals("[{\"name.keyword\":\"asc\"},{\"name.keyword\":\"asc\"},{\"tag.raw\":\"asc\"},"
+                    + "{\"_score\":\"desc\"},{\"age\":\"asc\"}]", JsonUtil.toJson(body.get().get("sort")));
+            assertEquals("{\"bool\":{\"must\":[{\"bool\":{\"must\":["
+                    + "{\"match\":{\"message.analyzed\":\"it's MATCH(message, 'text')\"}},"
+                    + "{\"range\":{\"age\":{\"gte\":18}}}]}},"
+                    + "{\"match_phrase\":{\"message.analyzed\":\"connection timeout\"}}]}}",
+                    JsonUtil.toJson(body.get().get("query")));
+        }
+    }
+
+    @Test
+    void usesOriginalWhereFieldWhenMappingAccessIsDenied() throws Exception {
+        server.removeContext("/records/_mapping");
+        server.createContext("/records/_mapping", exchange -> reply(exchange, 403, "{\"error\":\"forbidden\"}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT _id FROM records WHERE user.name = 'Ada'")) {
+            assertTrue(rows.next());
+            assertEquals("{\"term\":{\"user.name\":\"Ada\"}}", JsonUtil.toJson(body.get().get("query")));
+        }
+    }
+
+    @Test
+    void exposesSourceAsJsonWithStableJdbcMetadata() throws Exception {
+        server.createContext("/empty/_search", exchange -> reply(exchange, "{\"hits\":{\"hits\":[]}}"));
+        server.createContext("/source_disabled/_search", exchange -> reply(exchange,
+                "{\"hits\":{\"hits\":[{\"_id\":\"doc-3\"}]}}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement()) {
+            try (ResultSet columns = connection.getMetaData().getColumns(null, null, "records", "\\_source")) {
+                assertTrue(columns.next());
+                assertEquals("_source", columns.getString("COLUMN_NAME"));
+                assertEquals(Types.LONGVARCHAR, columns.getInt("DATA_TYPE"));
+                assertEquals("json", columns.getString("TYPE_NAME"));
+                assertFalse(columns.next());
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT r._source, r.user.name FROM records r")) {
+                assertEquals(true, body.get().get("_source"));
+                assertEquals(Types.LONGVARCHAR, rows.getMetaData().getColumnType(1));
+                assertEquals("json", rows.getMetaData().getColumnTypeName(1));
+                assertEquals(String.class.getName(), rows.getMetaData().getColumnClassName(1));
+                assertTrue(rows.next());
+                assertEquals("{\"user\":{\"name\":\"Ada\"},\"score\":42}", rows.getObject("_source"));
+                assertEquals("Ada", rows.getString("user.name"));
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT _source FROM empty")) {
+                assertEquals(Types.LONGVARCHAR, rows.getMetaData().getColumnType(1));
+                assertFalse(rows.next());
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT _source FROM source_disabled")) {
+                assertEquals(Types.LONGVARCHAR, rows.getMetaData().getColumnType(1));
+                assertTrue(rows.next());
+                assertNull(rows.getString("_source"));
+                assertTrue(rows.wasNull());
+            }
         }
     }
 

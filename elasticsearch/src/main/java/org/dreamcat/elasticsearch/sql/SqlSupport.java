@@ -12,6 +12,11 @@ import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.TimeValue;
 import net.sf.jsqlparser.expression.TimestampValue;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.parser.CCJSqlParserConstants;
+import net.sf.jsqlparser.parser.CCJSqlParserTokenManager;
+import net.sf.jsqlparser.parser.SimpleCharStream;
+import net.sf.jsqlparser.parser.StringProvider;
+import net.sf.jsqlparser.parser.Token;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.Statement;
@@ -19,6 +24,7 @@ import net.sf.jsqlparser.statement.Statement;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Parsing and value helpers shared by the SQL statement translators. */
@@ -31,9 +37,33 @@ public final class SqlSupport {
         if (sql == null || sql.trim().isEmpty()) throw new SQLException("SQL must not be empty");
         try {
             return CCJSqlParserUtil.parse(sql);
-        } catch (Exception e) {
-            throw new SQLException("Invalid SQL", e);
+        } catch (Exception original) {
+            try {
+                String normalized = quoteMatchFunction(sql);
+                if (!normalized.equals(sql)) return CCJSqlParserUtil.parse(normalized);
+            } catch (Exception retry) {
+                throw new SQLException("Invalid SQL", retry);
+            }
+            throw new SQLException("Invalid SQL", original);
         }
+    }
+
+    private static String quoteMatchFunction(String sql) {
+        CCJSqlParserTokenManager lexer = new CCJSqlParserTokenManager(new SimpleCharStream(new StringProvider(sql)));
+        StringBuilder normalized = new StringBuilder();
+        int copied = 0;
+        Token token = lexer.getNextToken();
+        while (token.kind != CCJSqlParserConstants.EOF) {
+            Token next = lexer.getNextToken();
+            if (token.kind == CCJSqlParserConstants.K_MATCH && "(".equals(next.image)) {
+                int start = token.absoluteBegin - 1;
+                int end = token.absoluteEnd - 1;
+                normalized.append(sql, copied, start).append('"').append(sql, start, end).append('"');
+                copied = end;
+            }
+            token = next;
+        }
+        return copied == 0 ? sql : normalized.append(sql, copied, sql.length()).toString();
     }
 
     static Object literal(Expression expression) throws SQLException {
@@ -67,10 +97,16 @@ public final class SqlSupport {
         String name = column.getColumnName() == null ? null : identifier(column.getColumnName());
         if (name == null || name.isEmpty()) throw new SQLException("Column name is required");
         Table table = column.getTable();
-        if (table == null || table.getName() == null || table.getName().isEmpty()) return name;
-        String qualifier = identifier(table.getName());
-        if (alias != null && alias.equals(qualifier)) return name;
-        return qualifier + "." + name;
+        if (table == null) return name;
+        List<String> qualifiers = table.getNameParts();
+        StringBuilder path = new StringBuilder();
+        for (int index = qualifiers.size() - 1; index >= 0; index--) {
+            String qualifier = identifier(qualifiers.get(index));
+            if (qualifier == null || qualifier.isEmpty()) continue;
+            if (index == qualifiers.size() - 1 && qualifier.equals(alias)) continue;
+            path.append(qualifier).append('.');
+        }
+        return path.append(name).toString();
     }
 
     static String identifier(String value) {

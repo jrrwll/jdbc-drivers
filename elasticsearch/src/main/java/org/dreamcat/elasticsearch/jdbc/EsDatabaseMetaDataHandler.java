@@ -222,10 +222,23 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
             }
             Map<?, ?> mapping = (Map<?, ?>) index.getValue();
             Object nested = mapping.get("mappings");
-            if (!(nested instanceof Map)) continue;
-            Object properties = ((Map<?, ?>) nested).get("properties");
+            Object properties = nested instanceof Map ? ((Map<?, ?>) nested).get("properties") : null;
+            int[] ordinal = {1};
             if (properties instanceof Map) addColumns(index.getKey(), clusterName(), "", (Map<?, ?>) properties,
-                    columnPattern, new int[]{1}, columnRows);
+                    columnPattern, ordinal, columnRows);
+            if (matches("_source", columnPattern)) {
+                Map<String, Object> source = row("TABLE_NAME", index.getKey());
+                source.put("TABLE_CAT", clusterName());
+                source.put("COLUMN_NAME", "_source");
+                source.put("DATA_TYPE", SearchResult.ColumnType.SOURCE.jdbcType);
+                source.put("TYPE_NAME", SearchResult.ColumnType.SOURCE.typeName);
+                source.put("NULLABLE", DatabaseMetaData.columnNullable);
+                source.put("IS_NULLABLE", "YES");
+                source.put("ORDINAL_POSITION", ordinal[0] + 1);
+                source.put("IS_AUTOINCREMENT", "NO");
+                source.put("IS_GENERATEDCOLUMN", "YES");
+                columnRows.add(source);
+            }
         }
     }
 

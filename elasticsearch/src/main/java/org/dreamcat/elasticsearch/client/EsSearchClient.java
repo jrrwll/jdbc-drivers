@@ -27,18 +27,52 @@ public final class EsSearchClient {
     public SearchResult search(SqlQuery query) throws SQLException {
         if (!config.allowsIndex(query.index))
             throw new SQLException("Index is not allowed by the JDBC URL: " + query.index);
-        String json = httpClient.postJson("/" + query.index + "/_search", JsonUtil.toJson(query.body));
-        return parseResult(json, query);
+        EsFieldResolver resolver = new EsFieldResolver(httpClient, query.index);
+        Map<String, Object> body = query.searchBody(resolver);
+        if (query.count) return count(query, body);
+        Set<String> multiFields = new LinkedHashSet<>();
+        for (String column : query.columns) {
+            if (resolver.isMultiField(column)) multiFields.add(column);
+        }
+        if (!multiFields.isEmpty()) body.put("fields", multiFields);
+        String json = httpClient.postJson("/" + query.index + "/_search", JsonUtil.toJson(body));
+        return parseResult(json, query, multiFields);
     }
 
-    @SuppressWarnings("unchecked")
-    private static SearchResult parseResult(String json, SqlQuery query) throws SQLException {
-        final Map<String, Object> root;
+    private SearchResult count(SqlQuery query, Map<String, Object> body) throws SQLException {
+        String json = httpClient.postJson("/" + query.index + "/_count",
+                JsonUtil.toJson(Collections.singletonMap("query", body.get("query"))));
+        Map<String, Object> root = responseObject(json);
+        Object shards = root.get("_shards");
+        if (shards instanceof Map) {
+            Object failed = ((Map<?, ?>) shards).get("failed");
+            if (failed instanceof Number && ((Number) failed).longValue() > 0)
+                throw new SQLException("Elasticsearch count failed on one or more shards: " + shards);
+        }
+        Object value = root.get("count");
+        if (!(value instanceof Integer || value instanceof Long) || ((Number) value).longValue() < 0)
+            throw new SQLException("Elasticsearch response has no valid count");
+        String column = query.columns.get(0);
+        List<Map<String, Object>> rows = (Integer) body.get("from") == 0 && (Integer) body.get("size") > 0
+                ? Collections.singletonList(Collections.singletonMap(column, ((Number) value).longValue()))
+                : Collections.emptyList();
+        return new SearchResult(query.columns, query.columnLabels, rows,
+                Collections.singletonMap(column, SearchResult.ColumnType.COUNT));
+    }
+
+    static Map<String, Object> responseObject(String json) throws SQLException {
         try {
-            root = JsonUtil.fromJsonObject(json);
+            Map<String, Object> root = JsonUtil.fromJsonObject(json);
+            if (root != null) return root;
         } catch (Exception e) {
             throw new SQLException("Invalid Elasticsearch response", e);
         }
+        throw new SQLException("Invalid Elasticsearch response");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SearchResult parseResult(String json, SqlQuery query, Set<String> multiFields) throws SQLException {
+        Map<String, Object> root = responseObject(json);
         Object hitsObject = root.get("hits");
         if (!(hitsObject instanceof Map)) throw new SQLException("Elasticsearch response has no hits object");
         Object hitListObject = ((Map<?, ?>) hitsObject).get("hits");
@@ -47,18 +81,25 @@ public final class EsSearchClient {
         Set<String> dynamicColumns = new LinkedHashSet<>();
         for (Object hitObject : (Collection<?>) hitListObject) {
             if (!(hitObject instanceof Map)) continue;
-            Object sourceObject = ((Map<?, ?>) hitObject).get("_source");
+            Map<?, ?> hit = (Map<?, ?>) hitObject;
+            Object sourceObject = hit.get("_source");
             Map<String, Object> source =
                     sourceObject instanceof Map ? (Map<String, Object>) sourceObject : Collections.emptyMap();
             Map<String, Object> row = new LinkedHashMap<>();
             if (query.allColumns) {
-                row.put("_id", ((Map<?, ?>) hitObject).get("_id"));
+                row.put("_id", hit.get("_id"));
                 flatten(source, "", row);
                 dynamicColumns.addAll(row.keySet());
             } else {
                 for (String column : query.columns) {
-                    row.put(column,
-                            "_id".equals(column) ? ((Map<?, ?>) hitObject).get("_id") : valueAt(source, column));
+                    if ("_id".equals(column)) row.put(column, hit.get("_id"));
+                    else if ("_score".equals(column)) {
+                        Object score = hit.get("_score");
+                        row.put(column, score instanceof Number ? ((Number) score).doubleValue() : null);
+                    } else if ("_source".equals(column))
+                        row.put(column, sourceObject instanceof Map ? JsonUtil.toJson(source) : null);
+                    else if (multiFields.contains(column)) row.put(column, multiFieldValue(hit.get("fields"), column));
+                    else row.put(column, valueAt(source, column));
                 }
             }
             rows.add(row);
@@ -69,7 +110,19 @@ public final class EsSearchClient {
                 for (String column : columns) row.putIfAbsent(column, null);
             }
         }
-        return new SearchResult(columns, rows);
+        Map<String, SearchResult.ColumnType> columnTypes = new LinkedHashMap<>();
+        if (columns.contains("_source") && !query.allColumns) columnTypes.put("_source", SearchResult.ColumnType.SOURCE);
+        if (columns.contains("_score") && !query.allColumns) columnTypes.put("_score", SearchResult.ColumnType.SCORE);
+        return new SearchResult(columns, query.allColumns ? columns : query.columnLabels, rows, columnTypes);
+    }
+
+    private static Object multiFieldValue(Object hitFields, String field) {
+        if (!(hitFields instanceof Map)) return null;
+        Object value = ((Map<?, ?>) hitFields).get(field);
+        if (!(value instanceof List)) return value;
+        List<?> values = (List<?>) value;
+        if (values.isEmpty()) return null;
+        return values.size() == 1 ? values.get(0) : values;
     }
 
     @SuppressWarnings("unchecked")

@@ -149,8 +149,8 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private int column(String name) throws SQLException {
-        for (int i = 0; i < result.columns.size(); i++) {
-            if (result.columns.get(i).equals(name) || result.columns.get(i).equalsIgnoreCase(name)) return i + 1;
+        for (int index = 0; index < result.columnLabels.size(); index++) {
+            if (result.columnLabels.get(index).equalsIgnoreCase(name)) return index + 1;
         }
         throw new SQLException("Unknown column: " + name);
     }

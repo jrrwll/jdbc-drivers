@@ -2,7 +2,7 @@
 
 > 构建脚本使用 Gradle 9，需要 JDK 17+ 运行 Gradle；项目源码按 Java 8 编译。
 
-一个 Elasticsearch JDBC 驱动，通过 HTTP Search / Update API 查询单个 index，并按主键更新文档，不依赖 Elasticsearch Java 客户端。当前面向 ES 7.x。
+一个 Elasticsearch JDBC 驱动，通过 HTTP Search / Update API 查询单个 index，并按主键更新或删除文档，以及新增文档。主要面向 ES 7.x。
 
 支持的SQL示例：
 
@@ -70,6 +70,24 @@ IDEA 中刷新时建议设置足够窄的 `index` 模式；未设置或使用 `i
 读取，点号路径支持嵌套字段，缺失字段返回 `null`；`_id` 从 hit 元数据读取。`SELECT *` 会返回 `_id` 作为第一列（供 IDEA 等客户端识别主键），再展开
 `_source`。
 
+`WHERE` 中的 `=`、`!=`、`<>`、`IN`、`NOT IN` 优先使用 mapping 中的 `keyword` 字段，`LIKE`、`NOT LIKE` 优先使用
+`text` 字段。原字段类型匹配时直接使用，否则优先选择同名类型的多字段（如 `name.keyword`），再按名称选择其他同类型多字段。
+显式指定多字段时保留该路径。没有合适的字段或没有 mapping 读取权限时沿用原字段。`LIKE` 在 `text` 字段上匹配分词后的索引词项。
+
+`ORDER BY name` 会优先使用启用了 `doc_values` 的 `keyword` 字段或子字段。可以写 `SELECT name.keyword AS exact_name FROM users`
+查看多字段的值，也可以按 `exact_name` 排序。多字段通过 Search `fields` 读取，需要 Elasticsearch 7.10 或更新版本以及启用 `_source`。
+单值返回标量，多值返回列表，缺失返回 `NULL`。
+
+使用 `WHERE MATCH(message, 'connection timeout')` 做全文检索，或用 `WHERE MATCH_PHRASE(message, 'connection timeout')`
+匹配分词后顺序和位置符合的短语（默认 `slop = 0`）。两者都优先选择 `text` 字段，支持绑定参数并与其他 `WHERE` 条件组合。
+可显式选择 `_score` 并用 `ORDER BY _score DESC` 查看相关性排序。
+
+`SELECT COUNT(*) FROM records` 和 `SELECT COUNT(1) AS total FROM records WHERE score >= 100` 调用 ES `_count` API，
+返回单行非空 `BIGINT`。`WHERE` 支持与普通查询相同的条件和参数绑定。`LIMIT/OFFSET` 作用于聚合结果。
+
+显式查询 `_source`（例如 `SELECT _id, _source FROM records`）会返回完整文档的 JSON 字符串，JDBC 类型为 `LONGVARCHAR`，
+类型名为 `json`。当 Elasticsearch 未返回 `_source` 时，该列为 `NULL`。
+
 支持单 index 的按主键 `UPDATE`：`UPDATE index [AS] alias SET col = <literal>, ... WHERE _id = <literal>`。`SET` 目标可带表别名前缀，
 值只支持字面量；`WHERE` 必须包含且仅包含一个主键 `_id` 的等值条件（可带别名前缀），其余列上的等值条件会被接受但忽略（IDEA 会带上全部旧值做
 并发校验），`SET _id`、非等值条件、重复 `_id` 条件都会被明确拒绝。执行时调用 ES
@@ -79,7 +97,7 @@ IDEA 中刷新时建议设置足够窄的 `index` 模式；未设置或使用 `i
 `SET` 值可为 `NULL`。ES 没有多文档事务，`setAutoCommit(false)`、`commit`、`rollback` 作为 no-op 接受，以兼容 IDEA 等客户端的提交流程，
 每条更新仍由 ES 单文档 `_update` 原子执行。
 
-不支持子查询、JOIN、聚合、`GROUP BY`、`HAVING`、`DISTINCT`、UNION、除按主键 `UPDATE` 外的写操作（如 `INSERT`、`DELETE`、按条件更新）。不支持的 JDBC 方法抛
+不支持子查询、JOIN、其他聚合、`GROUP BY`、`HAVING`、`DISTINCT`、UNION、除按主键 `UPDATE` 外的写操作（如 `INSERT`、`DELETE`、按条件更新）。不支持的 JDBC 方法抛
 `SQLFeatureNotSupportedException`。结果集只读、仅向前遍历，一次 Search 请求读取一页；ES 的 `index.max_result_window` 限制仍适用。
 
 IDEA 生成的 catalog 限定名与表别名也可用，例如 `SELECT t.* FROM "es-dev-test".some_index t`。catalog 必须是当前 ES
@@ -93,7 +111,7 @@ cluster；表别名前缀会从查询字段中去掉。为兼容 IDE 的连接�
 - `getCatalogs()`：ES cluster 名称作为 catalog。
 - `getSchemas()`：ES 无 schema，返回空结果集。
 - `getTables(...)`：由 `/_cat/indices` 返回 index。
-- `getColumns(...)`：由 `/_mapping` 返回字段，含嵌套字段、多字段和 `_id` 伪列。
+- `getColumns(...)` 由 `/_mapping` 返回字段，含嵌套字段、多字段以及 `_id` 和 `_source` 伪列。
 - `getPrimaryKeys(...)`：返回 `_id`。
 - `getIndexInfo(...)`：返回 mapping 中未设置 `index: false` 的字段。
 

@@ -27,9 +27,11 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
             case "getColumnCount":
                 return result.columns.size();
             case "getColumnName":
-            case "getColumnLabel":
                 index = check(args);
                 return result.columns.get(index - 1);
+            case "getColumnLabel":
+                index = check(args);
+                return result.columnLabels.get(index - 1);
             case "getColumnType":
                 index = check(args);
                 return sqlType(index - 1);
@@ -40,7 +42,10 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
                 index = check(args);
                 return className(index - 1);
             case "isNullable":
-                return ResultSetMetaData.columnNullable;
+                index = check(args);
+                SearchResult.ColumnType columnType = columnType(index - 1);
+                return columnType == null || columnType.nullable
+                        ? ResultSetMetaData.columnNullable : ResultSetMetaData.columnNoNulls;
             case "isReadOnly":
                 return true;
             case "isWritable":
@@ -78,6 +83,8 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
     }
 
     private int sqlType(int index) {
+        SearchResult.ColumnType columnType = columnType(index);
+        if (columnType != null) return columnType.jdbcType;
         Object value = firstValue(index);
         if (value instanceof Integer) return Types.INTEGER;
         if (value instanceof Long) return Types.BIGINT;
@@ -89,13 +96,21 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
     }
 
     private String typeName(int index) {
+        SearchResult.ColumnType columnType = columnType(index);
+        if (columnType != null) return columnType.typeName;
         Object value = firstValue(index);
         return value == null ? "VARCHAR" : value.getClass().getSimpleName().toUpperCase(Locale.ROOT);
     }
 
     private String className(int index) {
+        SearchResult.ColumnType columnType = columnType(index);
+        if (columnType != null) return columnType.javaType.getName();
         Object value = firstValue(index);
         return value == null ? String.class.getName() : value.getClass().getName();
+    }
+
+    private SearchResult.ColumnType columnType(int index) {
+        return result.columnTypes.get(result.columns.get(index));
     }
 
     private Object firstValue(int index) {

@@ -128,7 +128,8 @@ final class EsStatementExecutor {
             result = searchClient.search(query);
         }
         if (maxRows > 0 && result.rows.size() > maxRows) {
-            result = new SearchResult(result.columns, new ArrayList<>(result.rows.subList(0, (int) maxRows)));
+            result = new SearchResult(result.columns, result.columnLabels,
+                    new ArrayList<>(result.rows.subList(0, (int) maxRows)), result.columnTypes);
         }
         return (ResultSet) Proxy.newProxyInstance(EsStatementExecutor.class.getClassLoader(),
                 new Class<?>[]{ResultSet.class},
