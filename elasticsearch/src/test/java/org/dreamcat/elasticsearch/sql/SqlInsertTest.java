@@ -67,7 +67,9 @@ class SqlInsertTest {
                 "insert into \"../other\" (a) values (1)",
                 "insert into records (a) values (1); delete from records where _id = 'a'"
         };
-        for (String sql : examples) assertThrows(SQLException.class, () -> parse(sql), sql);
+        for (String sql : examples) {
+            assertThrows(SQLException.class, () -> parse(sql), sql);
+        }
     }
 
     private static SqlInsert parse(String sql) throws SQLException {

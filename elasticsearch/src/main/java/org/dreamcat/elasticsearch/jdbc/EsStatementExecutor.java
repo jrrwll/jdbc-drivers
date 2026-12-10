@@ -43,8 +43,9 @@ final class EsStatementExecutor {
     ResultSet executeQuery(String sql) throws SQLException {
         resetExecution();
         SqlCommand command = SqlCommands.parse(sql, connection.getCatalog());
-        if (!(command instanceof SqlQuery))
+        if (!(command instanceof SqlQuery)) {
             throw new SQLException("executeQuery requires a SELECT statement");
+        }
         resultSet = query((SqlQuery) command);
         updateCount = -1;
         return resultSet;
@@ -65,8 +66,9 @@ final class EsStatementExecutor {
     long executeUpdate(String sql) throws SQLException {
         resetExecution();
         SqlCommand command = SqlCommands.parse(sql, connection.getCatalog());
-        if (command instanceof SqlQuery)
+        if (command instanceof SqlQuery) {
             throw new SQLException("executeUpdate requires an UPDATE, INSERT or DELETE statement");
+        }
         return update(command);
     }
 
@@ -124,7 +126,9 @@ final class EsStatementExecutor {
         if (query.isConnectionProbe()) {
             result = new SearchResult(query.columns, Collections.singletonList(query.probeRow));
         } else {
-            if (maxRows > 0) query.body.put("size", (int) Math.min(maxRows, (Integer) query.body.get("size")));
+            if (maxRows > 0) {
+                query.body.put("size", (int) Math.min(maxRows, (Integer) query.body.get("size")));
+            }
             result = searchClient.search(query);
         }
         if (maxRows > 0 && result.rows.size() > maxRows) {
@@ -138,9 +142,11 @@ final class EsStatementExecutor {
 
     private long update(SqlCommand command) throws SQLException {
         closeResultSet();
-        if (command instanceof SqlUpdate) updateCount = updateClient.update((SqlUpdate) command);
-        else if (command instanceof SqlInsert) updateCount = updateClient.insert((SqlInsert) command);
-        else if (command instanceof SqlDelete) {
+        if (command instanceof SqlUpdate) {
+            updateCount = updateClient.update((SqlUpdate) command);
+        } else if (command instanceof SqlInsert) {
+            updateCount = updateClient.insert((SqlInsert) command);
+        } else if (command instanceof SqlDelete) {
             SqlDelete delete = (SqlDelete) command;
             if (!delete.ignoredFields.isEmpty()) {
                 String message = "DELETE ignores equality conditions on fields " + delete.ignoredFields
@@ -149,12 +155,16 @@ final class EsStatementExecutor {
                 LOG.warn(message);
             }
             updateCount = updateClient.delete(delete);
-        } else throw new SQLException("Unsupported write statement");
+        } else {
+            throw new SQLException("Unsupported write statement");
+        }
         return updateCount;
     }
 
     private void closeResultSet() throws SQLException {
-        if (resultSet != null) resultSet.close();
+        if (resultSet != null) {
+            resultSet.close();
+        }
         resultSet = null;
     }
 }

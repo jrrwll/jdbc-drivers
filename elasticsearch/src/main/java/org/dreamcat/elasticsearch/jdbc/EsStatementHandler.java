@@ -24,8 +24,9 @@ final class EsStatementHandler implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        if (method.getDeclaringClass() == Object.class)
+        if (method.getDeclaringClass() == Object.class) {
             return JdbcSupport.objectMethod(proxy, method, args, "ESStatement");
+        }
         switch (method.getName()) {
             case "close":
                 closed = true;
@@ -68,7 +69,9 @@ final class EsStatementHandler implements InvocationHandler {
             case "setMaxRows":
             case "setLargeMaxRows":
                 long value = ((Number) args[0]).longValue();
-                if (value < 0) throw new SQLException("Maximum rows must not be negative");
+                if (value < 0) {
+                    throw new SQLException("Maximum rows must not be negative");
+                }
                 executor.setMaxRows(value);
                 return null;
             case "getMaxRows":
@@ -86,8 +89,9 @@ final class EsStatementHandler implements InvocationHandler {
             case "getFetchDirection":
                 return ResultSet.FETCH_FORWARD;
             case "setFetchDirection":
-                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD)
+                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD) {
                     throw new SQLFeatureNotSupportedException("Only forward fetch is supported");
+                }
                 return null;
             case "setFetchSize":
             case "setEscapeProcessing":
@@ -103,7 +107,9 @@ final class EsStatementHandler implements InvocationHandler {
             case "setPoolable":
                 return null;
             case "unwrap":
-                if (((Class<?>) args[0]).isInstance(proxy)) return proxy;
+                if (((Class<?>) args[0]).isInstance(proxy)) {
+                    return proxy;
+                }
                 throw new SQLException("Not a wrapper for " + args[0]);
             case "isWrapperFor":
                 return ((Class<?>) args[0]).isInstance(proxy);
@@ -113,7 +119,9 @@ final class EsStatementHandler implements InvocationHandler {
     }
 
     private static void checkGeneratedKeys(Method method, Object[] args) throws SQLException {
-        if (args.length == 1) return;
+        if (args.length == 1) {
+            return;
+        }
         if (args.length == 2 && args[1] instanceof Integer && (Integer) args[1] == Statement.NO_GENERATED_KEYS) {
             return;
         }
@@ -121,11 +129,14 @@ final class EsStatementHandler implements InvocationHandler {
     }
 
     private static void requireSql(Object[] args) throws SQLException {
-        if (args == null || args.length == 0 || !(args[0] instanceof String))
+        if (args == null || args.length == 0 || !(args[0] instanceof String)) {
             throw new SQLException("SQL text is required");
+        }
     }
 
     private void checkOpen() throws SQLException {
-        if (closed || connection.isClosed()) throw new SQLException("Statement or connection is closed");
+        if (closed || connection.isClosed()) {
+            throw new SQLException("Statement or connection is closed");
+        }
     }
 }

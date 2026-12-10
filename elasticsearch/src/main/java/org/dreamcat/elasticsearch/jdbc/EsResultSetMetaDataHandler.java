@@ -20,8 +20,9 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        if (method.getDeclaringClass() == Object.class)
+        if (method.getDeclaringClass() == Object.class) {
             return JdbcSupport.objectMethod(proxy, method, args, "ESResultSetMetaData");
+        }
         int index;
         switch (method.getName()) {
             case "getColumnCount":
@@ -67,7 +68,9 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
             case "getScale":
                 return 0;
             case "unwrap":
-                if (((Class<?>) args[0]).isInstance(proxy)) return proxy;
+                if (((Class<?>) args[0]).isInstance(proxy)) {
+                    return proxy;
+                }
                 throw new SQLException("Not a wrapper for " + args[0]);
             case "isWrapperFor":
                 return ((Class<?>) args[0]).isInstance(proxy);
@@ -78,33 +81,53 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
 
     private int check(Object[] args) throws SQLException {
         int index = (Integer) args[0];
-        if (index < 1 || index > result.columns.size()) throw new SQLException("Invalid column index: " + index);
+        if (index < 1 || index > result.columns.size()) {
+            throw new SQLException("Invalid column index: " + index);
+        }
         return index;
     }
 
     private int sqlType(int index) {
         SearchResult.ColumnType columnType = columnType(index);
-        if (columnType != null) return columnType.jdbcType;
+        if (columnType != null) {
+            return columnType.jdbcType;
+        }
         Object value = firstValue(index);
-        if (value instanceof Integer) return Types.INTEGER;
-        if (value instanceof Long) return Types.BIGINT;
-        if (value instanceof Float) return Types.FLOAT;
-        if (value instanceof Double) return Types.DOUBLE;
-        if (value instanceof Number) return Types.NUMERIC;
-        if (value instanceof Boolean) return Types.BOOLEAN;
+        if (value instanceof Integer) {
+            return Types.INTEGER;
+        }
+        if (value instanceof Long) {
+            return Types.BIGINT;
+        }
+        if (value instanceof Float) {
+            return Types.FLOAT;
+        }
+        if (value instanceof Double) {
+            return Types.DOUBLE;
+        }
+        if (value instanceof Number) {
+            return Types.NUMERIC;
+        }
+        if (value instanceof Boolean) {
+            return Types.BOOLEAN;
+        }
         return Types.VARCHAR;
     }
 
     private String typeName(int index) {
         SearchResult.ColumnType columnType = columnType(index);
-        if (columnType != null) return columnType.typeName;
+        if (columnType != null) {
+            return columnType.typeName;
+        }
         Object value = firstValue(index);
         return value == null ? "VARCHAR" : value.getClass().getSimpleName().toUpperCase(Locale.ROOT);
     }
 
     private String className(int index) {
         SearchResult.ColumnType columnType = columnType(index);
-        if (columnType != null) return columnType.javaType.getName();
+        if (columnType != null) {
+            return columnType.javaType.getName();
+        }
         Object value = firstValue(index);
         return value == null ? String.class.getName() : value.getClass().getName();
     }
@@ -116,7 +139,9 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
     private Object firstValue(int index) {
         for (Map<String, Object> row : result.rows) {
             Object value = row.get(result.columns.get(index));
-            if (value != null) return value;
+            if (value != null) {
+                return value;
+            }
         }
         return null;
     }

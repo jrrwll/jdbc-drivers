@@ -48,8 +48,11 @@ class EsHttpClientTest {
                 String path = "/status" + status;
                 for (String method : new String[]{"GET", "POST"}) {
                     SQLException error = assertThrows(SQLException.class, () -> {
-                        if ("GET".equals(method)) client.get(path);
-                        else client.postJson(path, "{}");
+                        if ("GET".equals(method)) {
+                            client.get(path);
+                        } else {
+                            client.postJson(path, "{}");
+                        }
                     });
                     assertTrue(error.getMessage().contains(method + " " + path));
                     assertTrue(error.getMessage().contains("HTTP " + status));

@@ -1,10 +1,14 @@
 package org.dreamcat.elasticsearch.sql;
 
 import net.sf.jsqlparser.expression.BinaryExpression;
+import net.sf.jsqlparser.expression.CaseExpression;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.Parenthesis;
+import net.sf.jsqlparser.expression.SignedExpression;
+import net.sf.jsqlparser.expression.WhenClause;
+import net.sf.jsqlparser.expression.operators.arithmetic.Addition;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
 import net.sf.jsqlparser.expression.operators.relational.Between;
@@ -26,6 +30,7 @@ import net.sf.jsqlparser.statement.select.SelectItem;
 
 import java.math.BigInteger;
 import java.sql.SQLException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -67,12 +72,16 @@ public final class SqlQuery implements SqlCommand {
 
     static SqlQuery parse(String sql, String catalog) throws SQLException {
         Statement statement = SqlSupport.parse(sql);
-        if (!(statement instanceof Select)) throw new SQLException("Only SELECT statements are supported");
+        if (!(statement instanceof Select)) {
+            throw new SQLException("Only SELECT statements are supported");
+        }
         return from((Select) statement, catalog);
     }
 
     static SqlQuery from(Select select, String catalog) throws SQLException {
-        if (!(select instanceof PlainSelect)) throw new SQLException("Only a single SELECT is supported");
+        if (!(select instanceof PlainSelect)) {
+            throw new SQLException("Only a single SELECT is supported");
+        }
         PlainSelect plain = (PlainSelect) select;
         if (plain.getDistinct() != null || plain.getGroupBy() != null || plain.getHaving() != null) {
             throw new SQLException("DISTINCT, GROUP BY and HAVING are not supported");
@@ -85,10 +94,16 @@ public final class SqlQuery implements SqlCommand {
                 || plain.getIntoTempTable() != null) {
             throw new SQLException("Unsupported SELECT clause");
         }
-        if (plain.getJoins() != null && !plain.getJoins().isEmpty()) throw new SQLException("JOIN is not supported");
+        if (plain.getJoins() != null && !plain.getJoins().isEmpty()) {
+            throw new SQLException("JOIN is not supported");
+        }
         FromItem from = plain.getFromItem();
-        if (from == null) return connectionProbe(select, plain);
-        if (!(from instanceof Table)) throw new SQLException("A single index is required in FROM");
+        if (from == null) {
+            return connectionProbe(select, plain);
+        }
+        if (!(from instanceof Table)) {
+            throw new SQLException("A single index is required in FROM");
+        }
         Table table = (Table) from;
         String index = table.getName() == null ? null : SqlSupport.identifier(table.getName());
         if (table.getNameParts().size() > 2 || table.getPivot() != null || table.getUnPivot() != null
@@ -103,7 +118,9 @@ public final class SqlQuery implements SqlCommand {
         if (alias != null && !alias.matches("[A-Za-z_][A-Za-z0-9_]*")) {
             throw new SQLException("Invalid table alias");
         }
-        if (index.isEmpty() || ".".equals(index) || "..".equals(index)) throw new SQLException("Invalid index name");
+        if (index.isEmpty() || ".".equals(index) || "..".equals(index)) {
+            throw new SQLException("Invalid index name");
+        }
 
         List<String> columns = new ArrayList<>();
         List<String> columnLabels = new ArrayList<>();
@@ -122,48 +139,65 @@ public final class SqlQuery implements SqlCommand {
                         : SqlSupport.identifier(item.getAlias().getName()));
                 continue;
             }
-            if (item.getAlias() != null && !(expression instanceof Column))
+            if (item.getAlias() != null && !(expression instanceof Column)) {
                 throw new SQLException("Only named columns can have aliases");
+            }
             if (expression instanceof AllTableColumns) {
-                if (plain.getSelectItems().size() != 1) throw new SQLException("* cannot be combined with columns");
+                if (plain.getSelectItems().size() != 1) {
+                    throw new SQLException("* cannot be combined with columns");
+                }
                 String qualifier = SqlSupport.identifier(((AllTableColumns) expression).getTable().getName());
-                if (!qualifier.equals(alias == null ? index : alias))
+                if (!qualifier.equals(alias == null ? index : alias)) {
                     throw new SQLException("Unknown table qualifier: " + qualifier);
+                }
                 allColumns = true;
             } else if (expression instanceof AllColumns) {
-                if (plain.getSelectItems().size() != 1) throw new SQLException("* cannot be combined with columns");
+                if (plain.getSelectItems().size() != 1) {
+                    throw new SQLException("* cannot be combined with columns");
+                }
                 allColumns = true;
             } else if (expression instanceof Column) {
                 String field = SqlSupport.field((Column) expression, alias);
                 String label = item.getAlias() == null ? field : SqlSupport.identifier(item.getAlias().getName());
                 columns.add(field);
                 columnLabels.add(label);
-                if (item.getAlias() != null) columnAliases.putIfAbsent(label, field);
+                if (item.getAlias() != null) {
+                    columnAliases.putIfAbsent(label, field);
+                }
             } else {
                 throw new SQLException("Only column names or * are supported in SELECT");
             }
         }
-        if (!allColumns && columns.isEmpty()) throw new SQLException("At least one column is required");
+        if (!allColumns && columns.isEmpty()) {
+            throw new SQLException("At least one column is required");
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         if (!count) {
             List<String> sourceColumns = new ArrayList<>(columns);
             sourceColumns.removeIf(column -> "_id".equals(column) || "_score".equals(column));
             body.put("_source", allColumns || columns.contains("_source") ? true : sourceColumns);
-            if (columns.contains("_score")) body.put("track_scores", true);
+            if (columns.contains("_score")) {
+                body.put("track_scores", true);
+            }
         }
         body.put("query", plain.getWhere() == null
                 ? SqlSupport.map("match_all", Collections.emptyMap())
                 : toQuery(plain.getWhere(), alias, ORIGINAL_FIELD));
         if (select.getOrderByElements() != null && !select.getOrderByElements().isEmpty()) {
-            if (count) throw new SQLException("ORDER BY is not supported with COUNT");
+            if (count) {
+                throw new SQLException("ORDER BY is not supported with COUNT");
+            }
             List<Map<String, Object>> sorts = new ArrayList<>();
             for (OrderByElement order : select.getOrderByElements()) {
-                if (!(order.getExpression() instanceof Column))
+                if (!(order.getExpression() instanceof Column)) {
                     throw new SQLException("ORDER BY only supports columns");
+                }
                 Column column = (Column) order.getExpression();
                 String field = SqlSupport.field(column, alias);
-                if (column.getTable() == null) field = columnAliases.getOrDefault(field, field);
+                if (column.getTable() == null) {
+                    field = columnAliases.getOrDefault(field, field);
+                }
                 sorts.add(SqlSupport.map(field, order.isAsc() ? "asc" : "desc"));
             }
             body.put("sort", sorts);
@@ -172,12 +206,17 @@ public final class SqlQuery implements SqlCommand {
         int limit = DEFAULT_LIMIT;
         Limit limitNode = select.getLimit();
         if (limitNode != null) {
-            if (limitNode.isLimitAll() || limitNode.getRowCount() == null)
+            if (limitNode.isLimitAll() || limitNode.getRowCount() == null) {
                 throw new SQLException("LIMIT ALL is not supported");
+            }
             limit = SqlSupport.nonNegativeInt(limitNode.getRowCount(), "LIMIT");
-            if (limitNode.getOffset() != null) offset = SqlSupport.nonNegativeInt(limitNode.getOffset(), "OFFSET");
+            if (limitNode.getOffset() != null) {
+                offset = SqlSupport.nonNegativeInt(limitNode.getOffset(), "OFFSET");
+            }
         }
-        if (select.getOffset() != null) offset = SqlSupport.nonNegativeInt(select.getOffset().getOffset(), "OFFSET");
+        if (select.getOffset() != null) {
+            offset = SqlSupport.nonNegativeInt(select.getOffset().getOffset(), "OFFSET");
+        }
         body.put("from", offset);
         body.put("size", limit);
         return new SqlQuery(index, allColumns, count, columns, columnLabels, body, null, plain.getWhere(), alias);
@@ -186,7 +225,9 @@ public final class SqlQuery implements SqlCommand {
     @SuppressWarnings("unchecked")
     public Map<String, Object> searchBody(FieldResolver resolver) throws SQLException {
         Map<String, Object> resolved = new LinkedHashMap<>(body);
-        if (where != null) resolved.put("query", toQuery(where, tableAlias, resolver));
+        if (where != null) {
+            resolved.put("query", toQuery(where, tableAlias, resolver));
+        }
         List<Map<String, Object>> sorts = (List<Map<String, Object>>) body.get("sort");
         if (sorts != null) {
             List<Map<String, Object>> resolvedSorts = new ArrayList<>();
@@ -201,6 +242,7 @@ public final class SqlQuery implements SqlCommand {
 
     @FunctionalInterface
     public interface FieldResolver {
+
         String resolve(String field, String type) throws SQLException;
 
         default String resolveSort(String field) throws SQLException {
@@ -211,9 +253,13 @@ public final class SqlQuery implements SqlCommand {
     private static boolean isSupportedCount(Function function) {
         if (function.isDistinct() || function.isUnique() || function.isIgnoreNulls() || function.isEscaped()
                 || function.getNamedParameters() != null || function.getKeep() != null
-                || function.getAttribute() != null || function.getOrderByElements() != null) return false;
+                || function.getAttribute() != null || function.getOrderByElements() != null) {
+            return false;
+        }
         ExpressionList<?> parameters = function.getParameters();
-        if (parameters == null || parameters.size() != 1) return false;
+        if (parameters == null || parameters.size() != 1) {
+            return false;
+        }
         Expression argument = parameters.get(0);
         return argument.getClass() == AllColumns.class && "*".equals(argument.toString())
                 || argument instanceof LongValue && BigInteger.ONE.equals(((LongValue) argument).getBigIntegerValue());
@@ -240,34 +286,53 @@ public final class SqlQuery implements SqlCommand {
                 throw new SQLException("Only literal connection probes are supported without FROM", e);
             }
             String label = item.getAlias() == null ? expression.toString() : item.getAlias().getName();
-            if (row.containsKey(label)) throw new SQLException("Duplicate probe column: " + label);
+            if (row.containsKey(label)) {
+                throw new SQLException("Duplicate probe column: " + label);
+            }
             row.put(label, value);
         }
-        if (row.isEmpty()) throw new SQLException("Only literal connection probes are supported without FROM");
+        if (row.isEmpty()) {
+            throw new SQLException("Only literal connection probes are supported without FROM");
+        }
         List<String> columns = new ArrayList<>(row.keySet());
         return new SqlQuery(null, false, false, columns, columns, Collections.emptyMap(), row, null, null);
     }
 
     private static Map<String, Object> toQuery(Expression expression, String alias, FieldResolver resolver)
             throws SQLException {
-        if (expression instanceof Parenthesis)
+        if (expression instanceof Parenthesis) {
             return toQuery(((Parenthesis) expression).getExpression(), alias, resolver);
-        if (expression instanceof AndExpression)
+        }
+        if (expression instanceof AndExpression) {
             return bool("must", toQuery(((AndExpression) expression).getLeftExpression(), alias, resolver),
                     toQuery(((AndExpression) expression).getRightExpression(), alias, resolver));
-        if (expression instanceof OrExpression) {
-            Map<String, Object> bool = new LinkedHashMap<>();
-            bool.put("should", Arrays.asList(toQuery(((OrExpression) expression).getLeftExpression(), alias, resolver),
-                    toQuery(((OrExpression) expression).getRightExpression(), alias, resolver)));
-            bool.put("minimum_should_match", 1);
-            return SqlSupport.map("bool", bool);
         }
-        if (expression instanceof LikeExpression) return like((LikeExpression) expression, alias, resolver);
-        if (expression instanceof Between) return between((Between) expression, alias);
-        if (expression instanceof InExpression) return in((InExpression) expression, alias, resolver);
-        if (expression instanceof IsNullExpression) return isNull((IsNullExpression) expression, alias);
-        if (expression instanceof Function) return fullText((Function) expression, alias, resolver);
-        if (expression instanceof BinaryExpression) return comparison((BinaryExpression) expression, alias, resolver);
+        if (expression instanceof OrExpression) {
+            OrExpression or = (OrExpression) expression;
+            return should(Arrays.asList(toQuery(or.getLeftExpression(), alias, resolver),
+                    toQuery(or.getRightExpression(), alias, resolver)), 1);
+        }
+        if (expression instanceof LikeExpression) {
+            return like((LikeExpression) expression, alias, resolver);
+        }
+        if (expression instanceof Between) {
+            return between((Between) expression, alias);
+        }
+        if (expression instanceof InExpression) {
+            return in((InExpression) expression, alias, resolver);
+        }
+        if (expression instanceof IsNullExpression) {
+            return isNull((IsNullExpression) expression, alias);
+        }
+        if (expression instanceof Function) {
+            return fullText((Function) expression, alias, resolver);
+        }
+        if (expression instanceof CaseExpression || expression instanceof Addition) {
+            throw invalidCaseThreshold("expected a comparison with >=", expression);
+        }
+        if (expression instanceof BinaryExpression) {
+            return comparison((BinaryExpression) expression, alias, resolver);
+        }
         throw unsupportedExpression(expression);
     }
 
@@ -275,26 +340,41 @@ public final class SqlQuery implements SqlCommand {
             throws SQLException {
         String name = SqlSupport.identifier(function.getName());
         String queryType;
-        if ("MATCH".equalsIgnoreCase(name)) queryType = "match";
-        else if ("MATCH_PHRASE".equalsIgnoreCase(name)) queryType = "match_phrase";
-        else throw unsupportedExpression(function);
+        if ("MATCH".equalsIgnoreCase(name)) {
+            queryType = "match";
+        } else if ("MATCH_PHRASE".equalsIgnoreCase(name)) {
+            queryType = "match_phrase";
+        } else {
+            throw unsupportedExpression(function);
+        }
         ExpressionList<?> parameters = function.getParameters();
         if (parameters == null || parameters.size() != 2 || !(parameters.get(0) instanceof Column)
                 || function.isDistinct() || function.isUnique() || function.isIgnoreNulls() || function.isEscaped()
-                || function.getKeep() != null || function.getAttribute() != null || function.getOrderByElements() != null) {
+                || function.getKeep() != null || function.getAttribute() != null
+                || function.getOrderByElements() != null) {
             throw new SQLException(name + " requires a column and a search string");
         }
         Object value = SqlSupport.literal(parameters.get(1));
-        if (!(value instanceof String)) throw new SQLException(name + " requires a search string");
+        if (!(value instanceof String)) {
+            throw new SQLException(name + " requires a search string");
+        }
         String field = resolver.resolve(SqlSupport.field((Column) parameters.get(0), alias), "text");
         return SqlSupport.map(queryType, SqlSupport.map(field, value));
     }
 
     private static Map<String, Object> comparison(BinaryExpression expression, String alias, FieldResolver resolver)
             throws SQLException {
-        if (!(expression.getLeftExpression() instanceof Column))
-            throw new SQLException("Left side of a condition must be a column");
         String operator = expression.getStringExpression();
+        Expression left = unwrap(expression.getLeftExpression());
+        if (left instanceof CaseExpression || left instanceof Addition) {
+            if (!">=".equals(operator)) {
+                throw invalidCaseThreshold("expected >=", expression);
+            }
+            return caseThreshold(left, expression.getRightExpression(), alias, resolver);
+        }
+        if (!(expression.getLeftExpression() instanceof Column)) {
+            throw new SQLException("Left side of a condition must be a column");
+        }
         String field = SqlSupport.field((Column) expression.getLeftExpression(), alias);
         Object value = SqlSupport.literal(expression.getRightExpression());
         if ("=".equals(operator) || "!=".equals(operator) || "<>".equals(operator)) {
@@ -303,28 +383,111 @@ public final class SqlQuery implements SqlCommand {
             return "=".equals(operator) ? clause : notExistingSafe(resolved, clause);
         }
         String rangeOperator;
-        if (">".equals(operator)) rangeOperator = "gt";
-        else if (">=".equals(operator)) rangeOperator = "gte";
-        else if ("<".equals(operator)) rangeOperator = "lt";
-        else if ("<=".equals(operator)) rangeOperator = "lte";
-        else throw new SQLException("Unsupported operator: " + operator);
+        if (">".equals(operator)) {
+            rangeOperator = "gt";
+        } else if (">=".equals(operator)) {
+            rangeOperator = "gte";
+        } else if ("<".equals(operator)) {
+            rangeOperator = "lt";
+        } else if ("<=".equals(operator)) {
+            rangeOperator = "lte";
+        } else {
+            throw new SQLException("Unsupported operator: " + operator);
+        }
         return SqlSupport.map("range", SqlSupport.map(field, SqlSupport.map(rangeOperator, value)));
+    }
+
+    private static Map<String, Object> caseThreshold(Expression sum, Expression threshold, String alias,
+            FieldResolver resolver) throws SQLException {
+        Expression value = unwrap(threshold);
+        char sign = '+';
+        if (value instanceof SignedExpression) {
+            SignedExpression signed = (SignedExpression) value;
+            sign = signed.getSign();
+            value = unwrap(signed.getExpression());
+        }
+        if (!(value instanceof LongValue) || sign != '+' && sign != '-') {
+            throw invalidCaseThreshold("n must be an integer", threshold);
+        }
+        BigInteger minimum = ((LongValue) value).getBigIntegerValue();
+        if (sign == '-') {
+            minimum = minimum.negate();
+        }
+
+        List<Map<String, Object>> clauses = new ArrayList<>();
+        collectCaseClauses(sum, alias, resolver, clauses);
+        if (minimum.compareTo(BigInteger.ONE) < 0
+                || minimum.compareTo(BigInteger.valueOf(clauses.size())) >= 0) {
+            throw invalidCaseThreshold("n must satisfy 1 <= n < x, where x is the number of CASE items ("
+                    + clauses.size() + ")", threshold);
+        }
+        return should(clauses, minimum.intValue());
+    }
+
+    private static void collectCaseClauses(Expression expression, String alias, FieldResolver resolver,
+            List<Map<String, Object>> clauses) throws SQLException {
+        Expression term = unwrap(expression);
+        if (term instanceof Addition) {
+            Addition addition = (Addition) term;
+            collectCaseClauses(addition.getLeftExpression(), alias, resolver, clauses);
+            collectCaseClauses(addition.getRightExpression(), alias, resolver, clauses);
+            return;
+        }
+        if (!(term instanceof CaseExpression)) {
+            throw invalidCaseThreshold("each summand must be a CASE expression", term);
+        }
+        CaseExpression caseExpression = (CaseExpression) term;
+        List<WhenClause> branches = caseExpression.getWhenClauses();
+        if (caseExpression.getSwitchExpression() != null || branches.size() != 1) {
+            throw invalidCaseThreshold("each CASE must have exactly one WHEN <condition>", term);
+        }
+        WhenClause branch = branches.get(0);
+        if (!isIntegerToken(branch.getThenExpression(), "1") || !isIntegerToken(caseExpression.getElseExpression(),
+                "0")) {
+            throw invalidCaseThreshold("each CASE must end with THEN 1 ELSE 0 END", term);
+        }
+        clauses.add(toQuery(branch.getWhenExpression(), alias, resolver));
+    }
+
+    private static boolean isIntegerToken(Expression expression, String token) {
+        return expression instanceof LongValue && token.equals(((LongValue) expression).getStringValue());
+    }
+
+    private static Expression unwrap(Expression expression) {
+        while (expression instanceof Parenthesis) {
+            expression = ((Parenthesis) expression).getExpression();
+        }
+        return expression;
+    }
+
+    private static SQLSyntaxErrorException invalidCaseThreshold(String detail, Expression expression) {
+        return new SQLSyntaxErrorException("Invalid CASE threshold in WHERE: " + detail + ": " + expression
+                + ". Supported form: (CASE WHEN <condition> THEN 1 ELSE 0 END"
+                + " [ + CASE WHEN <condition> THEN 1 ELSE 0 END ... ]) >= <integer n>", "42000");
     }
 
     private static Map<String, Object> like(LikeExpression expression, String alias, FieldResolver resolver)
             throws SQLException {
-        if (!(expression.getLeftExpression() instanceof Column))
+        if (!(expression.getLeftExpression() instanceof Column)) {
             throw new SQLException("LIKE left side must be a column");
-        if (expression.getEscape() != null || expression.isCaseInsensitive())
+        }
+        if (expression.getEscape() != null || expression.isCaseInsensitive()) {
             throw new SQLException("LIKE ESCAPE and ILIKE are not supported");
+        }
         Object value = SqlSupport.literal(expression.getRightExpression());
-        if (!(value instanceof String)) throw new SQLException("LIKE pattern must be a string");
+        if (!(value instanceof String)) {
+            throw new SQLException("LIKE pattern must be a string");
+        }
         StringBuilder wildcard = new StringBuilder();
         for (char c : ((String) value).toCharArray()) {
-            if (c == '%') wildcard.append('*');
-            else if (c == '_') wildcard.append('?');
-            else {
-                if (c == '*' || c == '?' || c == '\\') wildcard.append('\\');
+            if (c == '%') {
+                wildcard.append('*');
+            } else if (c == '_') {
+                wildcard.append('?');
+            } else {
+                if (c == '*' || c == '?' || c == '\\') {
+                    wildcard.append('\\');
+                }
                 wildcard.append(c);
             }
         }
@@ -334,8 +497,9 @@ public final class SqlQuery implements SqlCommand {
     }
 
     private static Map<String, Object> between(Between expression, String alias) throws SQLException {
-        if (!(expression.getLeftExpression() instanceof Column))
+        if (!(expression.getLeftExpression() instanceof Column)) {
             throw new SQLException("BETWEEN left side must be a column");
+        }
         String field = SqlSupport.field((Column) expression.getLeftExpression(), alias);
         Map<String, Object> range = new LinkedHashMap<>();
         range.put("gte", SqlSupport.literal(expression.getBetweenExpressionStart()));
@@ -351,16 +515,18 @@ public final class SqlQuery implements SqlCommand {
             throw new SQLException("IN requires a column and a literal list");
         }
         List<Object> values = new ArrayList<>();
-        for (Object item : ((ExpressionList<?>) expression.getRightExpression()).getExpressions())
+        for (Object item : ((ExpressionList<?>) expression.getRightExpression()).getExpressions()) {
             values.add(SqlSupport.literal((Expression) item));
+        }
         String field = resolver.resolve(SqlSupport.field((Column) expression.getLeftExpression(), alias), "keyword");
         Map<String, Object> clause = SqlSupport.map("terms", SqlSupport.map(field, values));
         return expression.isNot() ? notExistingSafe(field, clause) : clause;
     }
 
     private static Map<String, Object> isNull(IsNullExpression expression, String alias) throws SQLException {
-        if (!(expression.getLeftExpression() instanceof Column))
+        if (!(expression.getLeftExpression() instanceof Column)) {
             throw new SQLException("IS NULL left side must be a column");
+        }
         Map<String, Object> exists = SqlSupport.map("exists",
                 SqlSupport.map("field", SqlSupport.field((Column) expression.getLeftExpression(), alias)));
         return expression.isNot() ? exists
@@ -369,6 +535,13 @@ public final class SqlQuery implements SqlCommand {
 
     private static Map<String, Object> bool(String key, Map<String, Object> left, Map<String, Object> right) {
         return SqlSupport.map("bool", SqlSupport.map(key, Arrays.asList(left, right)));
+    }
+
+    private static Map<String, Object> should(List<Map<String, Object>> clauses, int minimum) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("should", clauses);
+        body.put("minimum_should_match", minimum);
+        return SqlSupport.map("bool", body);
     }
 
     private static Map<String, Object> notExistingSafe(String field, Map<String, Object> clause) {

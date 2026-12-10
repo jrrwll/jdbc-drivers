@@ -45,7 +45,9 @@ public final class SqlDelete implements SqlCommand {
         String qualifier = SqlSupport.writeQualifier(delete.getTable(), index);
         Set<String> ignored = new LinkedHashSet<>();
         Set<String> ids = primaryKeys(delete.getWhere(), qualifier, ignored, true);
-        if (ids == null) throw new SQLException("An _id equality or _id IN condition is required in DELETE WHERE");
+        if (ids == null) {
+            throw new SQLException("An _id equality or _id IN condition is required in DELETE WHERE");
+        }
         return new SqlDelete(index, ids, ignored);
     }
 
@@ -57,8 +59,12 @@ public final class SqlDelete implements SqlCommand {
             AndExpression and = (AndExpression) expression;
             Set<String> left = primaryKeys(and.getLeftExpression(), qualifier, ignored, allowIgnored);
             Set<String> right = primaryKeys(and.getRightExpression(), qualifier, ignored, allowIgnored);
-            if (left == null) return right;
-            if (right != null) left.retainAll(right);
+            if (left == null) {
+                return right;
+            }
+            if (right != null) {
+                left.retainAll(right);
+            }
             return left;
         }
         if (expression instanceof OrExpression) {
@@ -71,8 +77,9 @@ public final class SqlDelete implements SqlCommand {
         Set<String> ids = new LinkedHashSet<>();
         if (expression instanceof EqualsTo) {
             EqualsTo equality = (EqualsTo) expression;
-            if (equality.getOldOracleJoinSyntax() != 0 || equality.getOraclePriorPosition() != 0)
+            if (equality.getOldOracleJoinSyntax() != 0 || equality.getOraclePriorPosition() != 0) {
                 throw unsupported();
+            }
             Expression column = unwrap(equality.getLeftExpression());
             Expression value = unwrap(equality.getRightExpression());
             if (!(column instanceof Column) && value instanceof Column) {
@@ -80,11 +87,16 @@ public final class SqlDelete implements SqlCommand {
                 column = value;
                 value = swap;
             }
-            if (!(column instanceof Column)) throw unsupported();
+            if (!(column instanceof Column)) {
+                throw unsupported();
+            }
             String field = SqlSupport.field((Column) column, qualifier);
-            if ("_id".equals(field)) ids.add(SqlSupport.documentId(value));
-            else {
-                if (!allowIgnored) throw unsupported();
+            if ("_id".equals(field)) {
+                ids.add(SqlSupport.documentId(value));
+            } else {
+                if (!allowIgnored) {
+                    throw unsupported();
+                }
                 SqlSupport.literal(value);
                 ignored.add(field);
                 return null;
@@ -97,17 +109,25 @@ public final class SqlDelete implements SqlCommand {
             if (in.isNot() || in.isGlobal() || in.getOldOracleJoinSyntax() != 0
                     || in.getOraclePriorPosition() != 0 || !(column instanceof Column)
                     || !"_id".equals(SqlSupport.field((Column) column, qualifier))
-                    || !(in.getRightExpression() instanceof ExpressionList)) throw unsupported();
+                    || !(in.getRightExpression() instanceof ExpressionList)) {
+                throw unsupported();
+            }
             ExpressionList<?> values = (ExpressionList<?>) in.getRightExpression();
-            if (values.isEmpty()) throw unsupported();
-            for (Expression value : values) ids.add(SqlSupport.documentId(unwrap(value)));
+            if (values.isEmpty()) {
+                throw unsupported();
+            }
+            for (Expression value : values) {
+                ids.add(SqlSupport.documentId(unwrap(value)));
+            }
             return ids;
         }
         throw unsupported();
     }
 
     private static Expression unwrap(Expression expression) {
-        while (expression instanceof Parenthesis) expression = ((Parenthesis) expression).getExpression();
+        while (expression instanceof Parenthesis) {
+            expression = ((Parenthesis) expression).getExpression();
+        }
         return expression;
     }
 

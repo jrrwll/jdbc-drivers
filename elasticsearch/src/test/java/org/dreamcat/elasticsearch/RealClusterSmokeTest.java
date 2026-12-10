@@ -40,8 +40,12 @@ class RealClusterSmokeTest {
         Properties properties = new Properties();
         String user = System.getProperty("ES_TEST_USER");
         String password = System.getProperty("ES_TEST_PASSWORD");
-        if (user != null) properties.setProperty("user", user);
-        if (password != null) properties.setProperty("password", password);
+        if (user != null) {
+            properties.setProperty("user", user);
+        }
+        if (password != null) {
+            properties.setProperty("password", password);
+        }
 
         try (Connection connection = DriverManager.getConnection(url, properties)) {
             DatabaseMetaData meta = connection.getMetaData();
@@ -60,7 +64,9 @@ class RealClusterSmokeTest {
             try (ResultSet tables = meta.getTables(catalog, "%", "%", new String[]{"TABLE"})) {
                 boolean found = false;
                 while (tables.next()) {
-                    if (index.equals(tables.getString("TABLE_NAME"))) found = true;
+                    if (index.equals(tables.getString("TABLE_NAME"))) {
+                        found = true;
+                    }
                 }
                 assertTrue(found, "Index must be included in the full table listing");
             }
@@ -106,8 +112,12 @@ class RealClusterSmokeTest {
         Properties properties = new Properties();
         String user = System.getProperty("ES_TEST_USER");
         String password = System.getProperty("ES_TEST_PASSWORD");
-        if (user != null) properties.setProperty("user", user);
-        if (password != null) properties.setProperty("password", password);
+        if (user != null) {
+            properties.setProperty("user", user);
+        }
+        if (password != null) {
+            properties.setProperty("password", password);
+        }
         String separator = url.contains("?") ? "&" : "?";
         String filteredUrl = url + separator + "index=" + URLEncoder.encode(index, StandardCharsets.UTF_8.name());
         try (Connection connection = DriverManager.getConnection(filteredUrl, properties)) {

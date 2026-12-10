@@ -2,7 +2,7 @@
 
 > 构建脚本使用 Gradle 9，需要 JDK 17+ 运行 Gradle；项目源码按 Java 8 编译。
 
-一个 Elasticsearch JDBC 驱动，通过 HTTP Search / Update API 查询单个 index，并按主键更新或删除文档，以及新增文档。主要面向 ES 7.x。
+一个 Elasticsearch JDBC 驱动，通过 HTTP Search / Update API 查询单个 index，并按主键更新或删除文档，以及新增文档。主要支持的ES版本是 7.x。
 
 支持的SQL示例：
 
@@ -35,35 +35,34 @@ where t._id = 'doc-1'
 
 ## 连接与读写
 
-```java
-import java.sql.*;
-import java.util.Properties;
-
-Properties properties = new Properties();
-properties.setProperty("user","elastic");
-properties.setProperty("password","secret");
-
-try(Connection connection = DriverManager.getConnection(
-        "jdbc:es://localhost:9200", properties);
-Statement statement = connection.createStatement();
-ResultSet rows = statement.executeQuery(
-        "select _id, user.name, score from records " +
-                "where score >= 100 order by score desc limit 50 offset 20")){
-    while(rows.next()){
-        System.out.println(rows.getString("_id") +" "+rows.getString("user.name"));
-    }
-}
-```
-
 URL 支持 `jdbc:es://localhost:9200` 和 `jdbc:elasticsearch://localhost:9200`，两者行为相同。 也可以使用
 `jdbc:es://localhost:9200?user=elastic&password=secret`。同时提供 URL 参数和 `Properties` 时，`Properties` 优先。未提供凭据时不发送
 Basic Auth。当前 URL 使用 HTTP。
 
+通过 Kibana 转发时，使用 `jdbc:kibana://host[:port]/<path>?&config=<base64_config>`，其中路径应填写实际代理入口。
+将下列 JSON 按 UTF-8 编码为单行标准 Base64，填入 `config` 参数。
+
+```json
+{
+  "dotenv_path": "/path/to/.env",
+  "scheme": "https",
+  "method": "POST",
+  "query_params": {"path": "$path", "method": "$method"},
+  "headers": {"cookie": "${env.kibana_cookie}"}
+}
+```
+
+`scheme` 默认 `https`。`method` 指定向 Kibana 发送请求的 HTTP 方法。`query_params` 和 `headers` 的值中，
+`$path` 和 `$method` 取自本次 ES 请求，`${env.cookie}` 取自 `.env` 中的 `cookie` 属性。
+省略 `dotenv_path` 时驱动自动探查 `.env`。搜索 JSON 和批量写入 NDJSON 都按原文转发。
+
+默认请求头为 `accept: text/plain, */*; q=0.01`、`kbn-xsrf: kibana`、`content-type: application/json`
+及 `origin: <scheme>://<host>[:port]`。`headers` 可覆盖同名默认头，名称忽略大小写。
+
 可重复添加 `index` URL 参数限制可见和可查询的 index，例如 `jdbc:es://localhost:9200?index=some%25index&index=some_index2`
 。多个模式取并集；仅 `%` 匹配任意长度字符串，`_` 是普通字符。URL 中标准写法是 `%25`，驱动也接受未编码的裸 `%`（例如
 `index=some%index`）。未配置 `index` 时不限制；不匹配的 index 不会出现在表、字段、主键及索引元数据中，直接查询会被拒绝。此限制由驱动实现，不是
-Elasticsearch 服务端权限控制。设置 `index` 后，批量字段枚举只读取命中的 index mapping，不再请求全量 `/_mapping`。大集群在
-IDEA 中刷新时建议设置足够窄的 `index` 模式；未设置或使用 `index=%25` 等价于允许全量 index，仍可能使 IDEA 的目录同步负载过高。
+Elasticsearch 服务端权限控制。设置 `index` 后，批量字段枚举只读取命中的 index mapping，不再请求全量 `/_mapping`。大集群在 IDEA 中刷新时建议设置足够窄的 `index` 模式；未设置或使用 `index=%25` 等价于允许全量 index，可能使 IDEA 的目录同步负载过高。
 
 支持单 index 的 `SELECT`、列名或 `*`、`WHERE` 中的括号、`AND/OR`、比较、`LIKE/NOT LIKE`、`IN/NOT IN`、`BETWEEN`、`IS NULL`、多列
 `ORDER BY`、`LIMIT/OFFSET`。未写 `LIMIT` 时请求 `size: 500`。`%`/`_` 分别转换为 ES wildcard 的 `*`/`?`。普通列从 `_source`
@@ -81,6 +80,21 @@ IDEA 中刷新时建议设置足够窄的 `index` 模式；未设置或使用 `i
 使用 `WHERE MATCH(message, 'connection timeout')` 做全文检索，或用 `WHERE MATCH_PHRASE(message, 'connection timeout')`
 匹配分词后顺序和位置符合的短语（默认 `slop = 0`）。两者都优先选择 `text` 字段，支持绑定参数并与其他 `WHERE` 条件组合。
 可显式选择 `_score` 并用 `ORDER BY _score DESC` 查看相关性排序。
+
+`WHERE` 支持按命中条件的数量筛选。例如，以下查询要求三个条件至少命中两个。
+
+```sql
+SELECT * FROM records
+WHERE (
+    CASE WHEN c_text1.keyword = 'v1' THEN 1 ELSE 0 END
+  + CASE WHEN c_text2 = 'v2' THEN 1 ELSE 0 END
+  + CASE WHEN c_keyword3.text like '%v3%' THEN 1 ELSE 0 END
+) >= 2
+```
+
+每项必须是 `CASE WHEN <条件> THEN 1 ELSE 0 END`，多项用 `+` 相加，比较使用 `>=`，右侧为整数。驱动把各个
+`WHEN` 条件放进 `bool.should` 并设置 `minimum_should_match`。设 `x` 为 `CASE` 项数，门槛必须满足 `1 <= n < x`；
+不满足时驱动报语法错误。因此至少需要两项 `CASE`。
 
 `SELECT COUNT(*) FROM records` 和 `SELECT COUNT(1) AS total FROM records WHERE score >= 100` 调用 ES `_count` API，
 返回单行非空 `BIGINT`。`WHERE` 支持与普通查询相同的条件和参数绑定。`LIMIT/OFFSET` 作用于聚合结果。
@@ -121,4 +135,4 @@ cluster；表别名前缀会从查询字段中去掉。为兼容 IDE 的连接�
 
 - Driver Files 添加 `elasticsearch/build/libs/elasticsearch-jdbc-driver-0.1-SNAPSHOT-all.jar`
 - Driver Class 填 `org.dreamcat.elasticsearch.Driver`
-- URL 模板填 `jdbc:es://{host::localhost}?[:{port::9200}][\?<&,user={user},password={password},{:identifier}={:param}>]`
+- URL 模板填 `jdbc:es://{host::localhost}?[:{port::9200}][\?<&,user={user},password={password},{:identifier}={:param}>]` 和 `jdbc:kibana://{host::localhost}?[:{port::9200}]/{database::}[\?<&,user={user},password={password},{:identifier}={:param}>]`

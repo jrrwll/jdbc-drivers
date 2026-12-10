@@ -31,9 +31,13 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
     }
 
     boolean isMultiField(String field) throws SQLException {
-        if (field.indexOf('.') < 0) return false;
+        if (field.indexOf('.') < 0) {
+            return false;
+        }
         for (Object mapping : mappings().values()) {
-            if (isMultiField(properties(mapping), field)) return true;
+            if (isMultiField(properties(mapping), field)) {
+                return true;
+            }
         }
         return false;
     }
@@ -41,12 +45,16 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
     private String resolve(String field, String preferredName, Predicate<Map<?, ?>> accepts, boolean sort)
             throws SQLException {
         if ("_id".equals(field) || "_index".equals(field) || "_source".equals(field)
-                || "_score".equals(field) || "_doc".equals(field)) return field;
+                || "_score".equals(field) || "_doc".equals(field)) {
+            return field;
+        }
         String resolved = null;
         for (Object mapping : mappings().values()) {
             Map<?, ?> properties = properties(mapping);
             Map<?, ?> definition = fieldDefinition(properties, field);
-            if (definition.isEmpty() && !isMultiField(properties, field)) continue;
+            if (definition.isEmpty() && !isMultiField(properties, field)) {
+                continue;
+            }
             Object fieldType = definition.get("type");
             String candidate = sort && !"text".equals(fieldType) && !"keyword".equals(fieldType)
                     ? field : resolveField(field, definition, preferredName, accepts);
@@ -63,7 +71,9 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
     }
 
     private Map<String, Object> mappings() throws SQLException {
-        if (mappings == null) mappings = loadMappings();
+        if (mappings == null) {
+            mappings = loadMappings();
+        }
         return mappings;
     }
 
@@ -71,7 +81,9 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
         try {
             return EsSearchClient.responseObject(http.get("/" + index + "/_mapping"));
         } catch (SQLException exception) {
-            if (exception.getErrorCode() == 401 || exception.getErrorCode() == 403) return Collections.emptyMap();
+            if (exception.getErrorCode() == 401 || exception.getErrorCode() == 403) {
+                return Collections.emptyMap();
+            }
             throw exception;
         }
     }
@@ -82,7 +94,9 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
 
     private static boolean isMultiField(Map<?, ?> properties, String field) {
         int dot = field.lastIndexOf('.');
-        if (dot < 0) return false;
+        if (dot < 0) {
+            return false;
+        }
         Map<?, ?> parent = fieldDefinition(properties, field.substring(0, dot));
         return asMap(parent.get("fields")).containsKey(field.substring(dot + 1));
     }
@@ -90,9 +104,13 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
     private static Map<?, ?> fieldDefinition(Map<?, ?> properties, String path) {
         while (!properties.isEmpty()) {
             Object definition = properties.get(path);
-            if (definition instanceof Map) return (Map<?, ?>) definition;
+            if (definition instanceof Map) {
+                return (Map<?, ?>) definition;
+            }
             int dot = path.indexOf('.');
-            if (dot < 0) break;
+            if (dot < 0) {
+                break;
+            }
             properties = asMap(asMap(properties.get(path.substring(0, dot))).get("properties"));
             path = path.substring(dot + 1);
         }
@@ -101,14 +119,22 @@ final class EsFieldResolver implements SqlQuery.FieldResolver {
 
     private static String resolveField(String field, Map<?, ?> definition, String preferredName,
             Predicate<Map<?, ?>> accepts) {
-        if (accepts.test(definition)) return field;
+        if (accepts.test(definition)) {
+            return field;
+        }
         Map<?, ?> subfields = asMap(definition.get("fields"));
-        if (accepts.test(asMap(subfields.get(preferredName)))) return field + "." + preferredName;
+        if (accepts.test(asMap(subfields.get(preferredName)))) {
+            return field + "." + preferredName;
+        }
         String selected = null;
         for (Map.Entry<?, ?> subfield : subfields.entrySet()) {
-            if (!(subfield.getKey() instanceof String) || !accepts.test(asMap(subfield.getValue()))) continue;
+            if (!(subfield.getKey() instanceof String) || !accepts.test(asMap(subfield.getValue()))) {
+                continue;
+            }
             String name = (String) subfield.getKey();
-            if (selected == null || name.compareTo(selected) < 0) selected = name;
+            if (selected == null || name.compareTo(selected) < 0) {
+                selected = name;
+            }
         }
         return selected == null ? field : field + "." + selected;
     }

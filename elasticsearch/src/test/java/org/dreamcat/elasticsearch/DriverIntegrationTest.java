@@ -59,7 +59,9 @@ class DriverIntegrationTest {
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
             byte[] response = (
                     "{\"hits\":{\"hits\":[{\"_id\":\"doc-1\",\"_source\":{\"user\":{\"name\":\"Ada\"},\"score\":42}},"
@@ -90,7 +92,9 @@ class DriverIntegrationTest {
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             updateBody.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
             reply(exchange, updateNotFound.get() ? "{\"result\":\"not_found\"}" : "{\"result\":\"updated\"}");
         });
@@ -100,7 +104,9 @@ class DriverIntegrationTest {
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             String payload = new String(request.toByteArray(), StandardCharsets.UTF_8);
             bulkBody.set(payload);
             bulkRequests.incrementAndGet();
@@ -331,7 +337,9 @@ class DriverIntegrationTest {
             try (ResultSet columns = meta.getColumns(null, null, "%", "%")) {
                 assertTrue(columns.next());
                 assertEquals("records", columns.getString("TABLE_NAME"));
-                while (columns.next()) assertEquals("records", columns.getString("TABLE_NAME"));
+                while (columns.next()) {
+                    assertEquals("records", columns.getString("TABLE_NAME"));
+                }
             }
             assertEquals(0, clusterMappingRequests.get(), "Filtered metadata must not request cluster-wide mapping");
             try (ResultSet keys = meta.getPrimaryKeys(null, null, "other")) {
@@ -361,13 +369,16 @@ class DriverIntegrationTest {
 
     @Test
     void countsMatchingDocumentsUsingTheSameWhereTranslation() throws Exception {
-        AtomicReference<String> countResponse = new AtomicReference<>("{\"count\":4294967296,\"_shards\":{\"failed\":0}}");
+        AtomicReference<String> countResponse = new AtomicReference<>(
+                "{\"count\":4294967296,\"_shards\":{\"failed\":0}}");
         server.createContext("/records/_count", exchange -> {
             assertEquals("POST", exchange.getRequestMethod());
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
             reply(exchange, countResponse.get());
         });
@@ -420,7 +431,9 @@ class DriverIntegrationTest {
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
             reply(exchange, "{\"count\":1}");
         });
@@ -467,7 +480,9 @@ class DriverIntegrationTest {
             ByteArrayOutputStream request = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = exchange.getRequestBody().read(buffer)) != -1) request.write(buffer, 0, count);
+            while ((count = exchange.getRequestBody().read(buffer)) != -1) {
+                request.write(buffer, 0, count);
+            }
             body.set(JsonUtil.fromJsonObject(new String(request.toByteArray(), StandardCharsets.UTF_8)));
             reply(exchange, "{\"hits\":{\"hits\":["
                     + "{\"_score\":1.25,\"_source\":{\"name\":\"Ada\"},\"fields\":{\"name.keyword\":[\"ada\"]}},"
@@ -504,9 +519,9 @@ class DriverIntegrationTest {
             assertEquals("[{\"name.keyword\":\"asc\"},{\"name.keyword\":\"asc\"},{\"tag.raw\":\"asc\"},"
                     + "{\"_score\":\"desc\"},{\"age\":\"asc\"}]", JsonUtil.toJson(body.get().get("sort")));
             assertEquals("{\"bool\":{\"must\":[{\"bool\":{\"must\":["
-                    + "{\"match\":{\"message.analyzed\":\"it's MATCH(message, 'text')\"}},"
-                    + "{\"range\":{\"age\":{\"gte\":18}}}]}},"
-                    + "{\"match_phrase\":{\"message.analyzed\":\"connection timeout\"}}]}}",
+                            + "{\"match\":{\"message.analyzed\":\"it's MATCH(message, 'text')\"}},"
+                            + "{\"range\":{\"age\":{\"gte\":18}}}]}},"
+                            + "{\"match_phrase\":{\"message.analyzed\":\"connection timeout\"}}]}}",
                     JsonUtil.toJson(body.get().get("query")));
         }
     }

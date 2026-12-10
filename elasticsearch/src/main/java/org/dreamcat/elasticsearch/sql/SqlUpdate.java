@@ -32,7 +32,9 @@ public final class SqlUpdate implements SqlCommand {
 
     static SqlUpdate parse(String sql, String catalog) throws SQLException {
         Statement statement = SqlSupport.parse(sql);
-        if (!(statement instanceof Update)) throw new SQLException("Only UPDATE statements are supported");
+        if (!(statement instanceof Update)) {
+            throw new SQLException("Only UPDATE statements are supported");
+        }
         return from((Update) statement, catalog);
     }
 
@@ -62,7 +64,9 @@ public final class SqlUpdate implements SqlCommand {
         if (alias != null && !alias.matches("[A-Za-z_][A-Za-z0-9_]*")) {
             throw new SQLException("Invalid table alias");
         }
-        if (index.isEmpty() || ".".equals(index) || "..".equals(index)) throw new SQLException("Invalid index name");
+        if (index.isEmpty() || ".".equals(index) || "..".equals(index)) {
+            throw new SQLException("Invalid index name");
+        }
 
         String qualifier = alias == null ? index : alias;
         Map<String, Object> doc = assignments(update, qualifier);
@@ -72,7 +76,9 @@ public final class SqlUpdate implements SqlCommand {
 
     private static Map<String, Object> assignments(Update update, String alias) throws SQLException {
         List<UpdateSet> sets = update.getUpdateSets();
-        if (sets == null || sets.isEmpty()) throw new SQLException("SET is required");
+        if (sets == null || sets.isEmpty()) {
+            throw new SQLException("SET is required");
+        }
         Map<String, Object> doc = new LinkedHashMap<>();
         for (UpdateSet set : sets) {
             if (set.getColumns() == null || set.getValues() == null
@@ -81,8 +87,12 @@ public final class SqlUpdate implements SqlCommand {
                 throw new SQLException("Only single-column assignments are supported in SET");
             }
             String field = SqlSupport.field(set.getColumn(0), alias);
-            if ("_id".equals(field)) throw new SQLException("The primary key _id cannot be updated");
-            if (doc.containsKey(field)) throw new SQLException("Duplicate column in SET: " + field);
+            if ("_id".equals(field)) {
+                throw new SQLException("The primary key _id cannot be updated");
+            }
+            if (doc.containsKey(field)) {
+                throw new SQLException("Duplicate column in SET: " + field);
+            }
             Expression value = set.getValue(0);
             doc.put(field, value instanceof NullValue ? null : SqlSupport.literal(value));
         }
@@ -99,17 +109,24 @@ public final class SqlUpdate implements SqlCommand {
                 throw new SQLException("Only equality conditions are supported in WHERE");
             }
             String field = SqlSupport.field((Column) ((EqualsTo) condition).getLeftExpression(), alias);
-            if (!"_id".equals(field)) continue;
-            if (id != null)
+            if (!"_id".equals(field)) {
+                continue;
+            }
+            if (id != null) {
                 throw new SQLException("Only one primary key condition _id = <value> is supported in WHERE");
+            }
             id = String.valueOf(SqlSupport.literal(((EqualsTo) condition).getRightExpression()));
         }
-        if (id == null) throw new SQLException("A primary key condition _id = <value> is required in WHERE");
+        if (id == null) {
+            throw new SQLException("A primary key condition _id = <value> is required in WHERE");
+        }
         return id;
     }
 
     private static void collectConditions(Expression expression, List<Expression> conditions) {
-        while (expression instanceof Parenthesis) expression = ((Parenthesis) expression).getExpression();
+        while (expression instanceof Parenthesis) {
+            expression = ((Parenthesis) expression).getExpression();
+        }
         if (expression instanceof AndExpression) {
             collectConditions(((AndExpression) expression).getLeftExpression(), conditions);
             collectConditions(((AndExpression) expression).getRightExpression(), conditions);

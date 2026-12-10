@@ -33,8 +33,9 @@ final class EsResultSetHandler implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        if (method.getDeclaringClass() == Object.class)
+        if (method.getDeclaringClass() == Object.class) {
             return JdbcSupport.objectMethod(proxy, method, args, "ESResultSet");
+        }
         switch (method.getName()) {
             case "next":
                 checkOpen();
@@ -111,8 +112,9 @@ final class EsResultSetHandler implements InvocationHandler {
             case "getFetchDirection":
                 return ResultSet.FETCH_FORWARD;
             case "setFetchDirection":
-                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD)
+                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD) {
                     throw new SQLFeatureNotSupportedException("Only forward fetch is supported");
+                }
                 return null;
             case "getFetchSize":
                 return 0;
@@ -123,7 +125,9 @@ final class EsResultSetHandler implements InvocationHandler {
             case "clearWarnings":
                 return null;
             case "unwrap":
-                if (((Class<?>) args[0]).isInstance(proxy)) return proxy;
+                if (((Class<?>) args[0]).isInstance(proxy)) {
+                    return proxy;
+                }
                 throw new SQLException("Not a wrapper for " + args[0]);
             case "isWrapperFor":
                 return ((Class<?>) args[0]).isInstance(proxy);
@@ -134,15 +138,21 @@ final class EsResultSetHandler implements InvocationHandler {
 
     private Object getObject(Object[] args) throws SQLException {
         Object value = value(args);
-        if (args.length == 2 && args[1] instanceof Class && value != null) return convert(value, (Class<?>) args[1]);
+        if (args.length == 2 && args[1] instanceof Class && value != null) {
+            return convert(value, (Class<?>) args[1]);
+        }
         return value;
     }
 
     private Object value(Object[] args) throws SQLException {
         checkOpen();
-        if (row < 0 || row >= result.rows.size()) throw new SQLException("Cursor is not on a row");
+        if (row < 0 || row >= result.rows.size()) {
+            throw new SQLException("Cursor is not on a row");
+        }
         int index = args[0] instanceof Integer ? (Integer) args[0] : column((String) args[0]);
-        if (index < 1 || index > result.columns.size()) throw new SQLException("Invalid column index: " + index);
+        if (index < 1 || index > result.columns.size()) {
+            throw new SQLException("Invalid column index: " + index);
+        }
         Object value = result.rows.get(row).get(result.columns.get(index - 1));
         wasNull = value == null;
         return value;
@@ -150,13 +160,17 @@ final class EsResultSetHandler implements InvocationHandler {
 
     private int column(String name) throws SQLException {
         for (int index = 0; index < result.columnLabels.size(); index++) {
-            if (result.columnLabels.get(index).equalsIgnoreCase(name)) return index + 1;
+            if (result.columnLabels.get(index).equalsIgnoreCase(name)) {
+                return index + 1;
+            }
         }
         throw new SQLException("Unknown column: " + name);
     }
 
     private void checkOpen() throws SQLException {
-        if (closed) throw new SQLException("ResultSet is closed");
+        if (closed) {
+            throw new SQLException("ResultSet is closed");
+        }
     }
 
     private static String string(Object value) {
@@ -169,15 +183,29 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static Number number(Object value, Class<?> type) throws SQLException {
-        if (value == null) return 0;
-        if (value instanceof Number) return (Number) value;
+        if (value == null) {
+            return 0;
+        }
+        if (value instanceof Number) {
+            return (Number) value;
+        }
         try {
             String text = String.valueOf(value);
-            if (type == Byte.class) return Byte.valueOf(text);
-            if (type == Short.class) return Short.valueOf(text);
-            if (type == Integer.class) return Integer.valueOf(text);
-            if (type == Long.class) return Long.valueOf(text);
-            if (type == Float.class) return Float.valueOf(text);
+            if (type == Byte.class) {
+                return Byte.valueOf(text);
+            }
+            if (type == Short.class) {
+                return Short.valueOf(text);
+            }
+            if (type == Integer.class) {
+                return Integer.valueOf(text);
+            }
+            if (type == Long.class) {
+                return Long.valueOf(text);
+            }
+            if (type == Float.class) {
+                return Float.valueOf(text);
+            }
             return Double.valueOf(text);
         } catch (NumberFormatException e) {
             throw new SQLException("Cannot convert value to number: " + value, e);
@@ -185,7 +213,9 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static BigDecimal decimal(Object value) throws SQLException {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         try {
             return value instanceof BigDecimal ? (BigDecimal) value : new BigDecimal(String.valueOf(value));
         } catch (NumberFormatException e) {
@@ -199,7 +229,9 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static Date date(Object value) throws SQLException {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         try {
             return value instanceof Date ? (Date) value : Date.valueOf(String.valueOf(value).substring(0, 10));
         } catch (RuntimeException e) {
@@ -208,7 +240,9 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static Time time(Object value) throws SQLException {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         try {
             return value instanceof Time ? (Time) value : Time.valueOf(String.valueOf(value));
         } catch (RuntimeException e) {
@@ -217,11 +251,17 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static Timestamp timestamp(Object value) throws SQLException {
-        if (value == null) return null;
-        if (value instanceof Timestamp) return (Timestamp) value;
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Timestamp) {
+            return (Timestamp) value;
+        }
         String text = String.valueOf(value);
         try {
-            if (text.endsWith("Z")) return Timestamp.from(Instant.parse(text));
+            if (text.endsWith("Z")) {
+                return Timestamp.from(Instant.parse(text));
+            }
             if (text.contains("+") || text.substring(Math.min(10, text.length())).contains("-")) {
                 return Timestamp.from(OffsetDateTime.parse(text).toInstant());
             }
@@ -232,12 +272,24 @@ final class EsResultSetHandler implements InvocationHandler {
     }
 
     private static Object convert(Object value, Class<?> type) throws SQLException {
-        if (type.isInstance(value)) return value;
-        if (type == String.class) return string(value);
-        if (type == Integer.class || type == int.class) return number(value, Integer.class).intValue();
-        if (type == Long.class || type == long.class) return number(value, Long.class).longValue();
-        if (type == Boolean.class || type == boolean.class) return bool(value);
-        if (type == Double.class || type == double.class) return number(value, Double.class).doubleValue();
+        if (type.isInstance(value)) {
+            return value;
+        }
+        if (type == String.class) {
+            return string(value);
+        }
+        if (type == Integer.class || type == int.class) {
+            return number(value, Integer.class).intValue();
+        }
+        if (type == Long.class || type == long.class) {
+            return number(value, Long.class).longValue();
+        }
+        if (type == Boolean.class || type == boolean.class) {
+            return bool(value);
+        }
+        if (type == Double.class || type == double.class) {
+            return number(value, Double.class).doubleValue();
+        }
         throw new SQLException("Cannot convert value to " + type.getName());
     }
 }

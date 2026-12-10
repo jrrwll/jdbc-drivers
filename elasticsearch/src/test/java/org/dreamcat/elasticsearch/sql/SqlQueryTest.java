@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import java.sql.SQLException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 class SqlQueryTest {
@@ -96,6 +99,73 @@ class SqlQueryTest {
     }
 
     @Test
+    void translatesCaseThresholdToMinimumShouldMatch() throws Exception {
+        SqlQuery query = SqlQuery.parse("select * from records where ("
+                + "CASE WHEN c_text1.keyword = 'v1' THEN 1 ELSE 0 END + "
+                + "CASE WHEN c_keyword2 = 'v2' THEN 1 ELSE 0 END + "
+                + "CASE WHEN c_text3.keyword = 'v3' THEN 1 ELSE 0 END) >= 2");
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("minimum_should_match", 2);
+        expected.put("should", Arrays.asList(
+                SqlSupport.map("term", SqlSupport.map("c_text1.keyword", "v1")),
+                SqlSupport.map("term", SqlSupport.map("c_keyword2", "v2")),
+                SqlSupport.map("term", SqlSupport.map("c_text3.keyword", "v3"))));
+        assertEquals(SqlSupport.map("bool", expected), query.body.get("query"));
+    }
+
+    @Test
+    void combinesCaseThresholdWithExistingPredicatesAndFieldResolution() throws Exception {
+        SqlQuery query = SqlQuery.parse("select count(*) from records t where t.active = true and ("
+                + "CASE WHEN t.name = 'alice' THEN 1 ELSE 0 END + "
+                + "CASE WHEN t.score > 5 AND t.deleted IS NULL THEN 1 ELSE 0 END) >= 1");
+        Map<String, Object> body = query.searchBody((field, type) -> "name".equals(field) ? "name.keyword" : field);
+        Map<?, ?> outer = (Map<?, ?>) ((Map<?, ?>) body.get("query")).get("bool");
+        List<?> must = (List<?>) outer.get("must");
+        assertEquals(SqlSupport.map("term", SqlSupport.map("active", true)), must.get(0));
+        Map<?, ?> threshold = (Map<?, ?>) ((Map<?, ?>) must.get(1)).get("bool");
+        assertEquals(1, threshold.get("minimum_should_match"));
+        Map<String, Object> range = SqlSupport.map("range", SqlSupport.map("score", SqlSupport.map("gt", 5L)));
+        Map<String, Object> missing = SqlSupport.map("bool", SqlSupport.map("must_not",
+                Collections.singletonList(SqlSupport.map("exists", SqlSupport.map("field", "deleted")))));
+        assertEquals(Arrays.asList(SqlSupport.map("term", SqlSupport.map("name.keyword", "alice")),
+                        SqlSupport.map("bool", SqlSupport.map("must", Arrays.asList(range, missing)))),
+                threshold.get("should"));
+    }
+
+    @Test
+    void rejectsCaseThresholdOutsideTheSupportedRange() {
+        String sql = "select * from records where (CASE WHEN active = true THEN 1 ELSE 0 END) >= ";
+        for (String threshold : new String[]{"0", "-2", "1", "2"}) {
+            SQLSyntaxErrorException error = assertThrows(SQLSyntaxErrorException.class,
+                    () -> SqlQuery.parse(sql + threshold), threshold);
+            assertTrue(error.getMessage().contains("1 <= n < x"), error.getMessage());
+            assertTrue(error.getMessage().contains("x is the number of CASE items (1)"), error.getMessage());
+        }
+    }
+
+    @Test
+    void explainsSupportedSyntaxForInvalidCaseThresholds() {
+        String[] conditions = {
+                "(CASE WHEN a = 1 THEN 2 ELSE 0 END) >= 1",
+                "(CASE WHEN a = 1 THEN 1 ELSE 1 END) >= 1",
+                "(CASE WHEN a = 1 THEN 1.0 ELSE 0 END) >= 1",
+                "(CASE WHEN a = 1 THEN 1 END) >= 1",
+                "(CASE WHEN a = 1 THEN 1 WHEN b = 2 THEN 1 ELSE 0 END) >= 1",
+                "(CASE a WHEN 1 THEN 1 ELSE 0 END) >= 1",
+                "(CASE WHEN a = 1 THEN 1 ELSE 0 END + 2) >= 1",
+                "(CASE WHEN a = 1 THEN 1 ELSE 0 END) >= 1.5",
+                "(CASE WHEN a = 1 THEN 1 ELSE 0 END) > 1"
+        };
+        for (String condition : conditions) {
+            SQLSyntaxErrorException error = assertThrows(SQLSyntaxErrorException.class,
+                    () -> SqlQuery.parse("select * from records where " + condition), condition);
+            assertEquals("42000", error.getSQLState());
+            assertTrue(error.getMessage().contains("CASE WHEN <condition> THEN 1 ELSE 0 END"), error.getMessage());
+            assertTrue(error.getMessage().contains(") >= <integer n>"), error.getMessage());
+        }
+    }
+
+    @Test
     void rejectsUnsupportedSql() {
         String[] examples = {
                 "select count(score) from records",
@@ -112,6 +182,8 @@ class SqlQueryTest {
                 "select a from records; delete from records",
                 "delete from records"
         };
-        for (String sql : examples) assertThrows(SQLException.class, () -> SqlQuery.parse(sql), sql);
+        for (String sql : examples) {
+            assertThrows(SQLException.class, () -> SqlQuery.parse(sql), sql);
+        }
     }
 }

@@ -34,8 +34,9 @@ public final class EsConnectionHandler implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        if (method.getDeclaringClass() == Object.class)
+        if (method.getDeclaringClass() == Object.class) {
             return JdbcSupport.objectMethod(proxy, method, args, "ESConnection[" + config.endpoint + "]");
+        }
         switch (method.getName()) {
             case "close":
                 closed = true;
@@ -43,8 +44,12 @@ public final class EsConnectionHandler implements InvocationHandler {
             case "isClosed":
                 return closed;
             case "isValid":
-                if ((Integer) args[0] < 0) throw new SQLException("Timeout must not be negative");
-                if (closed) return false;
+                if ((Integer) args[0] < 0) {
+                    throw new SQLException("Timeout must not be negative");
+                }
+                if (closed) {
+                    return false;
+                }
                 try {
                     http.get("/");
                     return true;
@@ -104,7 +109,9 @@ public final class EsConnectionHandler implements InvocationHandler {
             case "getClientInfo":
                 return args == null || args.length == 0 ? new java.util.Properties() : null;
             case "unwrap":
-                if (((Class<?>) args[0]).isInstance(proxy)) return proxy;
+                if (((Class<?>) args[0]).isInstance(proxy)) {
+                    return proxy;
+                }
                 throw new SQLException("Not a wrapper for " + args[0]);
             case "isWrapperFor":
                 return ((Class<?>) args[0]).isInstance(proxy);
@@ -114,19 +121,25 @@ public final class EsConnectionHandler implements InvocationHandler {
     }
 
     private void checkOpen() throws SQLException {
-        if (closed) throw new SQLException("Connection is closed");
+        if (closed) {
+            throw new SQLException("Connection is closed");
+        }
     }
 
     private static void validatePreparedStatement(Object[] args) throws SQLException {
-        if (args == null || args.length == 0 || !(args[0] instanceof String))
+        if (args == null || args.length == 0 || !(args[0] instanceof String)) {
             throw new SQLException("SQL text is required");
-        if (args.length < 2) return;
+        }
+        if (args.length < 2) {
+            return;
+        }
         if (!(args[1] instanceof Integer)) {
             throw new SQLFeatureNotSupportedException("prepareStatement generated columns are not supported");
         }
         if (args.length == 2) {
-            if ((Integer) args[1] != Statement.NO_GENERATED_KEYS)
+            if ((Integer) args[1] != Statement.NO_GENERATED_KEYS) {
                 throw new SQLFeatureNotSupportedException("prepareStatement generated keys are not supported");
+            }
             return;
         }
         if ((Integer) args[1] != java.sql.ResultSet.TYPE_FORWARD_ONLY
@@ -136,7 +149,9 @@ public final class EsConnectionHandler implements InvocationHandler {
     }
 
     private EsDatabaseMetaDataHandler metadata(Connection connection) {
-        if (metadata == null) metadata = new EsDatabaseMetaDataHandler(connection, config);
+        if (metadata == null) {
+            metadata = new EsDatabaseMetaDataHandler(connection, config);
+        }
         return metadata;
     }
 }

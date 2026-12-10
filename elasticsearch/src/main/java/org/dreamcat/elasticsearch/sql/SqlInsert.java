@@ -45,26 +45,35 @@ public final class SqlInsert implements SqlCommand {
         }
         String index = SqlSupport.writeIndex(insert.getTable(), catalog);
         String qualifier = SqlSupport.writeQualifier(insert.getTable(), index);
-        if (insert.getColumns() == null || insert.getColumns().isEmpty())
+        if (insert.getColumns() == null || insert.getColumns().isEmpty()) {
             throw new SQLException("An explicit column list is required for INSERT");
+        }
         List<String> columns = new ArrayList<>();
         for (Column column : insert.getColumns()) {
             String field = SqlSupport.field(column, qualifier);
-            if (columns.contains(field)) throw new SQLException("Duplicate INSERT column: " + field);
+            if (columns.contains(field)) {
+                throw new SQLException("Duplicate INSERT column: " + field);
+            }
             columns.add(field);
         }
         ExpressionList<?> expressions = values.getExpressions();
-        if (expressions == null || expressions.isEmpty()) throw new SQLException("VALUES rows are required");
+        if (expressions == null || expressions.isEmpty()) {
+            throw new SQLException("VALUES rows are required");
+        }
         List<Row> rows = new ArrayList<>();
         // Single-column rows are Parenthesis nodes; wider rows are expression lists.
         if (expressions.get(0) instanceof ExpressionList) {
             for (Expression expression : expressions) {
-                if (!(expression instanceof ExpressionList)) throw new SQLException("Invalid VALUES row");
+                if (!(expression instanceof ExpressionList)) {
+                    throw new SQLException("Invalid VALUES row");
+                }
                 rows.add(row(columns, (ExpressionList<?>) expression));
             }
         } else if (expressions.get(0) instanceof Parenthesis) {
             for (Expression expression : expressions) {
-                if (!(expression instanceof Parenthesis)) throw new SQLException("Invalid VALUES row");
+                if (!(expression instanceof Parenthesis)) {
+                    throw new SQLException("Invalid VALUES row");
+                }
                 rows.add(row(columns, new ExpressionList<>(((Parenthesis) expression).getExpression())));
             }
         } else {
@@ -74,14 +83,19 @@ public final class SqlInsert implements SqlCommand {
     }
 
     private static Row row(List<String> columns, ExpressionList<?> values) throws SQLException {
-        if (columns.size() != values.size()) throw new SQLException("INSERT column and value counts must match");
+        if (columns.size() != values.size()) {
+            throw new SQLException("INSERT column and value counts must match");
+        }
         String id = null;
         Map<String, Object> doc = new LinkedHashMap<>();
         for (int i = 0; i < columns.size(); i++) {
             String field = columns.get(i);
             Expression value = values.get(i);
-            if ("_id".equals(field)) id = SqlSupport.documentId(value);
-            else doc.put(field, value instanceof NullValue ? null : SqlSupport.literal(value));
+            if ("_id".equals(field)) {
+                id = SqlSupport.documentId(value);
+            } else {
+                doc.put(field, value instanceof NullValue ? null : SqlSupport.literal(value));
+            }
         }
         return new Row(id, doc);
     }

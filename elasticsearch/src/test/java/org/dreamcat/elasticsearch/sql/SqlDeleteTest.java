@@ -68,7 +68,9 @@ class SqlDeleteTest {
                 "delete from \"../records\" where _id = 'a'",
                 "delete from records where _id = 'a'; delete from records"
         };
-        for (String sql : examples) assertThrows(SQLException.class, () -> parse(sql), sql);
+        for (String sql : examples) {
+            assertThrows(SQLException.class, () -> parse(sql), sql);
+        }
     }
 
     private static SqlDelete parse(String sql) throws SQLException {

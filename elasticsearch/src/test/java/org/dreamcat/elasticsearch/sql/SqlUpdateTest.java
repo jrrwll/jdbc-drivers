@@ -79,7 +79,9 @@ class SqlUpdateTest {
                 "update records set status = 'x' where 'a' = _id",
                 "update records set status = 'x' where _id = status"
         };
-        for (String sql : examples) assertThrows(SQLException.class, () -> SqlUpdate.parse(sql, null), sql);
+        for (String sql : examples) {
+            assertThrows(SQLException.class, () -> SqlUpdate.parse(sql, null), sql);
+        }
     }
 
     @Test
@@ -106,7 +108,9 @@ class SqlUpdateTest {
                 "update records set status = 'x' where _id = 'a'; delete from records",
                 "delete from records"
         };
-        for (String sql : examples) assertThrows(SQLException.class, () -> SqlUpdate.parse(sql, null), sql);
+        for (String sql : examples) {
+            assertThrows(SQLException.class, () -> SqlUpdate.parse(sql, null), sql);
+        }
     }
 
     @Test

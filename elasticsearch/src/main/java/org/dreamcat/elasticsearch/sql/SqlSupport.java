@@ -11,9 +11,9 @@ import net.sf.jsqlparser.expression.SignedExpression;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.TimeValue;
 import net.sf.jsqlparser.expression.TimestampValue;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.parser.CCJSqlParserConstants;
 import net.sf.jsqlparser.parser.CCJSqlParserTokenManager;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.parser.SimpleCharStream;
 import net.sf.jsqlparser.parser.StringProvider;
 import net.sf.jsqlparser.parser.Token;
@@ -34,13 +34,17 @@ public final class SqlSupport {
     }
 
     static Statement parse(String sql) throws SQLException {
-        if (sql == null || sql.trim().isEmpty()) throw new SQLException("SQL must not be empty");
+        if (sql == null || sql.trim().isEmpty()) {
+            throw new SQLException("SQL must not be empty");
+        }
         try {
             return CCJSqlParserUtil.parse(sql);
         } catch (Exception original) {
             try {
                 String normalized = quoteMatchFunction(sql);
-                if (!normalized.equals(sql)) return CCJSqlParserUtil.parse(normalized);
+                if (!normalized.equals(sql)) {
+                    return CCJSqlParserUtil.parse(normalized);
+                }
             } catch (Exception retry) {
                 throw new SQLException("Invalid SQL", retry);
             }
@@ -67,23 +71,45 @@ public final class SqlSupport {
     }
 
     static Object literal(Expression expression) throws SQLException {
-        if (expression instanceof StringValue) return ((StringValue) expression).getNotExcapedValue();
-        if (expression instanceof LongValue) return ((LongValue) expression).getValue();
-        if (expression instanceof DoubleValue) return ((DoubleValue) expression).getValue();
+        if (expression instanceof StringValue) {
+            return ((StringValue) expression).getNotExcapedValue();
+        }
+        if (expression instanceof LongValue) {
+            return ((LongValue) expression).getValue();
+        }
+        if (expression instanceof DoubleValue) {
+            return ((DoubleValue) expression).getValue();
+        }
         if (expression instanceof Column && ((Column) expression).getTable() == null) {
             String name = ((Column) expression).getColumnName();
-            if ("true".equalsIgnoreCase(name)) return true;
-            if ("false".equalsIgnoreCase(name)) return false;
+            if ("true".equalsIgnoreCase(name)) {
+                return true;
+            }
+            if ("false".equalsIgnoreCase(name)) {
+                return false;
+            }
         }
-        if (expression instanceof DateValue) return ((DateValue) expression).getValue().toString();
-        if (expression instanceof TimeValue) return ((TimeValue) expression).getValue().toString();
-        if (expression instanceof TimestampValue) return ((TimestampValue) expression).getValue().toString();
+        if (expression instanceof DateValue) {
+            return ((DateValue) expression).getValue().toString();
+        }
+        if (expression instanceof TimeValue) {
+            return ((TimeValue) expression).getValue().toString();
+        }
+        if (expression instanceof TimestampValue) {
+            return ((TimestampValue) expression).getValue().toString();
+        }
         if (expression instanceof SignedExpression) {
             Object value = literal(((SignedExpression) expression).getExpression());
             if (((SignedExpression) expression).getSign() == '-') {
-                if (value instanceof Long) return -((Long) value);
-                if (value instanceof Double) return -((Double) value);
-                if (value instanceof BigDecimal) return ((BigDecimal) value).negate();
+                if (value instanceof Long) {
+                    return -((Long) value);
+                }
+                if (value instanceof Double) {
+                    return -((Double) value);
+                }
+                if (value instanceof BigDecimal) {
+                    return ((BigDecimal) value).negate();
+                }
             }
             return value;
         }
@@ -95,15 +121,23 @@ public final class SqlSupport {
 
     static String field(Column column, String alias) throws SQLException {
         String name = column.getColumnName() == null ? null : identifier(column.getColumnName());
-        if (name == null || name.isEmpty()) throw new SQLException("Column name is required");
+        if (name == null || name.isEmpty()) {
+            throw new SQLException("Column name is required");
+        }
         Table table = column.getTable();
-        if (table == null) return name;
+        if (table == null) {
+            return name;
+        }
         List<String> qualifiers = table.getNameParts();
         StringBuilder path = new StringBuilder();
         for (int index = qualifiers.size() - 1; index >= 0; index--) {
             String qualifier = identifier(qualifiers.get(index));
-            if (qualifier == null || qualifier.isEmpty()) continue;
-            if (index == qualifiers.size() - 1 && qualifier.equals(alias)) continue;
+            if (qualifier == null || qualifier.isEmpty()) {
+                continue;
+            }
+            if (index == qualifiers.size() - 1 && qualifier.equals(alias)) {
+                continue;
+            }
             path.append(qualifier).append('.');
         }
         return path.append(name).toString();
@@ -137,25 +171,33 @@ public final class SqlSupport {
     }
 
     static String writeQualifier(Table table, String index) throws SQLException {
-        if (table.getAlias() == null) return index;
+        if (table.getAlias() == null) {
+            return index;
+        }
         String alias = identifier(table.getAlias().getName());
-        if (alias == null || !alias.matches("[A-Za-z_][A-Za-z0-9_]*"))
+        if (alias == null || !alias.matches("[A-Za-z_][A-Za-z0-9_]*")) {
             throw new SQLException("Invalid table alias");
+        }
         return alias;
     }
 
     static String documentId(Expression expression) throws SQLException {
         Object value = literal(expression);
-        if (!(value instanceof String) && !(value instanceof Number) || value.toString().isEmpty())
+        if (!(value instanceof String) && !(value instanceof Number) || value.toString().isEmpty()) {
             throw new SQLException("_id must be a non-empty string or number");
+        }
         return value.toString();
     }
 
     static int nonNegativeInt(Expression expression, String name) throws SQLException {
         Object value = literal(expression);
-        if (!(value instanceof Long)) throw new SQLException(name + " must be an integer");
+        if (!(value instanceof Long)) {
+            throw new SQLException(name + " must be an integer");
+        }
         long number = (Long) value;
-        if (number < 0 || number > Integer.MAX_VALUE) throw new SQLException(name + " is out of range");
+        if (number < 0 || number > Integer.MAX_VALUE) {
+            throw new SQLException(name + " is out of range");
+        }
         return (int) number;
     }
 

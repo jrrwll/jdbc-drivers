@@ -3,38 +3,36 @@ package org.dreamcat.elasticsearch.client;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ParseException;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.dreamcat.common.codec.Base64Util;
 import org.dreamcat.common.hc.httpclient.HcHttpFetcher;
 import org.dreamcat.elasticsearch.config.EsConfig;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 public final class EsHttpClient {
 
-    private final EsConfig config;
+    private final EsRequestSender sender;
     private final HcHttpFetcher fetcher = new HcHttpFetcher();
 
     public EsHttpClient(EsConfig config) {
-        this.config = config;
+        this.sender = config.requestSender;
     }
 
     public String get(String path) throws SQLException {
-        try (ClassicHttpResponse response = fetcher.get(config.endpoint + path, headers())) {
-            return read(response, "GET", path);
-        } catch (IOException e) {
-            throw new SQLException("Elasticsearch GET request failed: " + path + ": " + e.getMessage(), "08006", e);
-        }
+        return send("GET", path, null);
     }
 
     public String postJson(String path, String requestJson) throws SQLException {
-        try (ClassicHttpResponse response = fetcher.postJson(config.endpoint + path, headers(), requestJson)) {
-            return read(response, "POST", path);
+        return send("POST", path, requestJson);
+    }
+
+    private String send(String method, String path, String body) throws SQLException {
+        try (ClassicHttpResponse response = sender.send(fetcher, method, path, body)) {
+            return read(response, method, path);
         } catch (IOException e) {
-            throw new SQLException("Elasticsearch POST request failed: " + path + ": " + e.getMessage(), "08006", e);
+            throw new SQLException("Elasticsearch " + method + " request failed: " + path + ": " + e.getMessage(),
+                    "08006", e);
         }
     }
 
@@ -56,13 +54,4 @@ public final class EsHttpClient {
         return json;
     }
 
-    private Map<String, String> headers() {
-        Map<String, String> headers = new LinkedHashMap<>();
-        if (config.user != null || config.password != null) {
-            String credentials =
-                    (config.user == null ? "" : config.user) + ":" + (config.password == null ? "" : config.password);
-            headers.put("Authorization", "Basic " + Base64Util.encodeAsString(credentials));
-        }
-        return headers;
-    }
 }

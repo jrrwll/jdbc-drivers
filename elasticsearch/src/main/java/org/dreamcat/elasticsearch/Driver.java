@@ -18,6 +18,7 @@ public class Driver implements java.sql.Driver {
 
     public static final String URL_PREFIX = EsConfig.URL_PREFIX;
     public static final String ELASTICSEARCH_URL_PREFIX = EsConfig.ELASTICSEARCH_URL_PREFIX;
+    public static final String KIBANA_URL_PREFIX = EsConfig.KIBANA_URL_PREFIX;
     public static final int MAJOR_VERSION = 0;
     public static final int MINOR_VERSION = 1;
 
@@ -31,7 +32,9 @@ public class Driver implements java.sql.Driver {
 
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
-        if (!acceptsURL(url)) return null;
+        if (!acceptsURL(url)) {
+            return null;
+        }
         EsConfig config = EsConfig.parse(url, info);
         new EsHttpClient(config).get("/");
         return (Connection) Proxy.newProxyInstance(

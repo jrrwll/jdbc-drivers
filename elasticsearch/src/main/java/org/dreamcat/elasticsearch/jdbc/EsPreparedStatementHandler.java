@@ -38,8 +38,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        if (method.getDeclaringClass() == Object.class)
+        if (method.getDeclaringClass() == Object.class) {
             return JdbcSupport.objectMethod(proxy, method, args, "ESPreparedStatement");
+        }
         switch (method.getName()) {
             case "close":
                 closed = true;
@@ -78,7 +79,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             case "setMaxRows":
             case "setLargeMaxRows":
                 long max = ((Number) args[0]).longValue();
-                if (max < 0) throw new SQLException("Maximum rows must not be negative");
+                if (max < 0) {
+                    throw new SQLException("Maximum rows must not be negative");
+                }
                 executor.setMaxRows(max);
                 return null;
             case "getMaxRows":
@@ -94,8 +97,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             case "getParameterMetaData":
                 return parameterMetaData(proxy);
             case "addBatch":
-                if (args != null && args.length > 0)
+                if (args != null && args.length > 0) {
                     throw new SQLFeatureNotSupportedException("addBatch(String) is not supported");
+                }
                 batch.add(render());
                 return null;
             case "clearBatch":
@@ -113,8 +117,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             case "getFetchDirection":
                 return ResultSet.FETCH_FORWARD;
             case "setFetchDirection":
-                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD)
+                if (((Integer) args[0]) != ResultSet.FETCH_FORWARD) {
                     throw new SQLFeatureNotSupportedException("Only forward fetch is supported");
+                }
                 return null;
             case "setFetchSize":
             case "setEscapeProcessing":
@@ -129,7 +134,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             case "setPoolable":
                 return null;
             case "unwrap":
-                if (((Class<?>) args[0]).isInstance(proxy)) return proxy;
+                if (((Class<?>) args[0]).isInstance(proxy)) {
+                    return proxy;
+                }
                 throw new SQLException("Not a wrapper for " + args[0]);
             case "isWrapperFor":
                 return ((Class<?>) args[0]).isInstance(proxy);
@@ -144,7 +151,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
     }
 
     private void setParameter(int index, Object value) throws SQLException {
-        if (index < 1) throw new SQLException("Parameter index must be positive: " + index);
+        if (index < 1) {
+            throw new SQLException("Parameter index must be positive: " + index);
+        }
         parameters.put(index, value);
     }
 
@@ -158,14 +167,20 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             if (single) {
                 out.append(c);
                 if (c == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') out.append(sql.charAt(++i));
-                    else single = false;
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                        out.append(sql.charAt(++i));
+                    } else {
+                        single = false;
+                    }
                 }
             } else if (quoted) {
                 out.append(c);
                 if (c == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') out.append(sql.charAt(++i));
-                    else quoted = false;
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
+                        out.append(sql.charAt(++i));
+                    } else {
+                        quoted = false;
+                    }
                 }
             } else if (c == '\'') {
                 single = true;
@@ -183,10 +198,18 @@ final class EsPreparedStatementHandler implements InvocationHandler {
     }
 
     private static String literalSql(Object value) throws SQLException {
-        if (value == null) return "NULL";
-        if (value instanceof String || value instanceof Character) return quote(value.toString());
-        if (value instanceof Boolean) return value.toString();
-        if (value instanceof Number) return value.toString();
+        if (value == null) {
+            return "NULL";
+        }
+        if (value instanceof String || value instanceof Character) {
+            return quote(value.toString());
+        }
+        if (value instanceof Boolean) {
+            return value.toString();
+        }
+        if (value instanceof Number) {
+            return value.toString();
+        }
         if (value instanceof java.sql.Timestamp || value instanceof java.sql.Date || value instanceof java.sql.Time) {
             return quote(value.toString());
         }
@@ -215,9 +238,13 @@ final class EsPreparedStatementHandler implements InvocationHandler {
         } finally {
             batch.clear();
         }
-        if (large) return counts;
+        if (large) {
+            return counts;
+        }
         int[] result = new int[counts.length];
-        for (int i = 0; i < counts.length; i++) result[i] = (int) counts[i];
+        for (int i = 0; i < counts.length; i++) {
+            result[i] = (int) counts[i];
+        }
         return result;
     }
 
@@ -244,7 +271,9 @@ final class EsPreparedStatementHandler implements InvocationHandler {
                         case "isSigned":
                             return false;
                         case "unwrap":
-                            if (((Class<?>) args[0]).isInstance(metaProxy)) return metaProxy;
+                            if (((Class<?>) args[0]).isInstance(metaProxy)) {
+                                return metaProxy;
+                            }
                             throw new SQLException("Not a wrapper for " + args[0]);
                         case "isWrapperFor":
                             return ((Class<?>) args[0]).isInstance(metaProxy);
@@ -268,13 +297,19 @@ final class EsPreparedStatementHandler implements InvocationHandler {
             char c = sql.charAt(i);
             if (single) {
                 if (c == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') i++;
-                    else single = false;
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                        i++;
+                    } else {
+                        single = false;
+                    }
                 }
             } else if (quoted) {
                 if (c == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') i++;
-                    else quoted = false;
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
+                        i++;
+                    } else {
+                        quoted = false;
+                    }
                 }
             } else if (c == '\'') {
                 single = true;
@@ -288,6 +323,8 @@ final class EsPreparedStatementHandler implements InvocationHandler {
     }
 
     private void checkOpen() throws SQLException {
-        if (closed || connection.isClosed()) throw new SQLException("Statement or connection is closed");
+        if (closed || connection.isClosed()) {
+            throw new SQLException("Statement or connection is closed");
+        }
     }
 }

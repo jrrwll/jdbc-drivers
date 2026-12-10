@@ -16,10 +16,18 @@ public final class SqlCommands {
 
     public static SqlCommand parse(String sql, String catalog) throws SQLException {
         Statement statement = SqlSupport.parse(sql);
-        if (statement instanceof Select) return SqlQuery.from((Select) statement, catalog);
-        if (statement instanceof Update) return SqlUpdate.from((Update) statement, catalog);
-        if (statement instanceof Insert) return SqlInsert.from((Insert) statement, catalog);
-        if (statement instanceof Delete) return SqlDelete.from((Delete) statement, catalog);
+        if (statement instanceof Select) {
+            return SqlQuery.from((Select) statement, catalog);
+        }
+        if (statement instanceof Update) {
+            return SqlUpdate.from((Update) statement, catalog);
+        }
+        if (statement instanceof Insert) {
+            return SqlInsert.from((Insert) statement, catalog);
+        }
+        if (statement instanceof Delete) {
+            return SqlDelete.from((Delete) statement, catalog);
+        }
         throw new SQLException("Only SELECT, UPDATE, INSERT and DELETE statements are supported");
     }
 }
