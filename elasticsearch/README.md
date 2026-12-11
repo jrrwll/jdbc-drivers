@@ -77,9 +77,89 @@ Elasticsearch 服务端权限控制。设置 `index` 后，批量字段枚举只
 查看多字段的值，也可以按 `exact_name` 排序。多字段通过 Search `fields` 读取，需要 Elasticsearch 7.10 或更新版本以及启用 `_source`。
 单值返回标量，多值返回列表，缺失返回 `NULL`。
 
+每个物理连接按索引名或别名缓存最近使用的 64 份 mapping，成功读取后缓存 1 分钟。同一目标并发首次读取或刷新时合并请求，
+精确索引的 `getColumns()` 与查询共用缓存。字段改写和 JDBC 列类型使用同一份 mapping。显式投影的列类型在空结果、`TOP 0`、
+全 `NULL` 以及 Scroll 续页中保持一致。`SELECT *` 仍从结果发现列，已映射的列使用 mapping 类型。
+ES 7.10 及以上通过 Search `fields` 以 ISO 格式读取日期。ES 7.0–7.9 从 `_source` 读取 ISO 日期或 epoch millis。
+二进制列从 `_source` 解码。多值字段保留列表。mapping 请求遇到 `401` 或 `403` 时，查询按原字段执行并从结果推断类型，
+可通过 `Statement.getWarnings()` 查看原因。
+
 使用 `WHERE MATCH(message, 'connection timeout')` 做全文检索，或用 `WHERE MATCH_PHRASE(message, 'connection timeout')`
 匹配分词后顺序和位置符合的短语（默认 `slop = 0`）。两者都优先选择 `text` 字段，支持绑定参数并与其他 `WHERE` 条件组合。
-可显式选择 `_score` 并用 `ORDER BY _score DESC` 查看相关性排序。
+可用 `ORDER BY SCORE() DESC` 按相关性从高到低排序。省略方向时默认 `ASC`。`SELECT` 中可显式选择 `_score` 查看分数。
+
+### EQL 风格的字符串条件
+
+```sql
+SELECT * FROM records WHERE my_field IN ("Value-1", "VALUE2", "VAL3");
+SELECT * FROM records WHERE my_field NOT IN~ ('value-1', 'value2', 'val3');
+SELECT * FROM records WHERE my_field : ('value-*', 'value2', 'val?');
+SELECT * FROM records WHERE my_field LIKE ('Value-*', 'VAL?');
+SELECT * FROM records WHERE my_field LIKE~ ('value-*', 'val?');
+SELECT * FROM records WHERE my_field REGEX ('[vV]alue-[0-9]', 'VAL3');
+SELECT * FROM records WHERE my_field REGEX~ 'value-[0-9]';
+```
+
+`IN~` / `NOT IN~` 对列表做忽略大小写的精确匹配。`:` 做忽略大小写的通配符匹配。列表中任意一项匹配即满足条件，否定条件排除缺失字段。
+扩展语法优先使用 mapping 的 `keyword` 字段或子字段，支持单引号、双引号和 `PreparedStatement` 的 `?` 参数。
+`LIKE` 列表、`LIKE~` 和 `:` 使用 `*`、`?`。普通 SQL `LIKE 'prefix%'` 使用 `%`、`_`。
+`REGEX` / `REGEX~` 使用 Elasticsearch 的 Lucene 正则语法，匹配整个索引词项。`~` 和 `:` 依赖 ES 7.10+ 的
+`case_insensitive`，字符类中的字母范围遵循 ES 行为，如 `[a-z]` 不会自动覆盖大写字母。
+
+`SELECT TOP 2 first_name, last_name, emp_no FROM emp` 最多返回两行，也支持 `SELECT TOP 2 * FROM emp`。
+`TOP` 接受非负整数，`TOP 0` 返回空结果集。`TOP` 与 `LIMIT`、`WITH SCROLL` 互斥。
+
+### 嵌套对象查询
+
+```sql
+SELECT _id FROM records
+WHERE NESTED(c_nested, c_nested.a > 1 AND c_nested.b = 'Alice');
+
+SELECT _id FROM records
+WHERE NESTED(c_nested, c_nested.a > 1 AND c_nested.b = 'Alice', 'max')
+ORDER BY SCORE() DESC;
+```
+
+`c_nested` 必须在 mapping 中声明为 `nested`。条件使用完整字段路径，上例要求同一个嵌套对象同时满足两个条件，结果返回匹配的父文档。
+第三个参数可省略，默认使用 `avg`。可传入字符串 `'avg'`、`'max'`、`'min'`、`'sum'` 或 `'none'` 控制嵌套对象评分如何计入父文档。
+
+### `SEARCH_AFTER` 分页
+
+```sql
+SELECT * FROM records ORDER BY updated_at DESC, biz_id ASC LIMIT 100;
+SELECT * FROM records ORDER BY updated_at DESC, biz_id ASC
+SEARCH_AFTER (1796947200000, '001') LIMIT 100;
+```
+
+第一页使用普通 `SELECT`。在关闭结果集前，用 `resultSet.unwrap(EsPageInfo.class).getLastSortValues()` 取得最后一条返回记录的原始排序值。
+`EsPageInfo` 位于 `org.dreamcat.elasticsearch.jdbc`。空列表表示没有可用的分页边界。排序字段可以不出现在投影里。
+下一页可以写 `SEARCH_AFTER (?, ?)`，用 `PreparedStatement.setObject()` 按顺序绑定这些值。排序元组支持数字、字符串、布尔值和 `NULL`。
+每页使用相同的索引、过滤条件和排序，最后一个排序字段应能唯一打破并列。此方式不创建快照，两页间的写入可能造成重复或漏行。
+索引 mapping 或别名指向发生变化时，缓存刷新可能改变字段改写结果。各页可显式指定相同的精确字段以固定字段路径。
+`SEARCH_AFTER` 必须跟在 `ORDER BY` 后、`LIMIT` 前，与 `OFFSET`、`WITH SCROLL`、`COUNT` 互斥。
+
+### 命名 Scroll
+
+```sql
+SELECT _id, updated_at, biz_id FROM records
+WITH SCROLL records_export KEEP ALIVE '1m' BATCH SIZE 100;
+
+FETCH SCROLL records_export;
+FETCH SCROLL records_export KEEP ALIVE '2m';
+CLOSE SCROLL records_export;
+```
+
+开启时立即返回首批。未指定 `ORDER BY` 时按 `_doc` 扫描。需要按文档 ID 排序时，使用启用 `doc_values` 的副本字段。
+`BATCH SIZE` 决定每批大小，`KEEP ALIVE` 是两次请求之间服务端保留游标的时长。`FETCH` 省略 `KEEP ALIVE` 时沿用最近一次设置。
+`WITH SCROLL` 与 `LIMIT`、`OFFSET`、`SEARCH_AFTER`、`COUNT` 互斥。导出时显式列名可保持表头稳定，`SELECT *` 按批发现字段。
+
+游标名使用 `[A-Za-z_][A-Za-z0-9_]*`，大小写不敏感，同一连接内不可重复开启。同一连接的不同 `Statement` 可以并行操作不同游标。
+同一游标正在开启、续页或关闭时，其他 `FETCH` / `CLOSE SCROLL` 会收到 `SQLTransientException`。各线程应使用各自的 `Statement` 和 `ResultSet`。
+关闭结果集只释放当前批。读到空批时驱动自动清理，提前停止时可执行 `CLOSE SCROLL`，它返回更新计数 `0`。关闭连接会等待在途 Scroll 操作并清理剩余游标。
+若续页请求失败且服务端进度无法确定，该游标只能关闭后重新开启。服务端确认过期时驱动移除本地游标，名称可以重用。
+开启时 `Statement.setMaxRows()` 可以缩小实际批大小，续页时小于该批大小的设置会报错。
+
+### 其他查询语法
 
 `WHERE` 支持按命中条件的数量筛选。例如，以下查询要求三个条件至少命中两个。
 

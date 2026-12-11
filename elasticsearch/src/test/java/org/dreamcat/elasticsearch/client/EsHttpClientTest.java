@@ -12,8 +12,40 @@ import org.junit.jupiter.api.Test;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 class EsHttpClientTest {
+
+    @Test
+    void refreshesMappingAfterOneMinute() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/records/_mapping", exchange -> {
+            byte[] data = ("{\"generation\":" + requests.incrementAndGet() + "}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            try (java.io.OutputStream output = exchange.getResponseBody()) {
+                output.write(data);
+            }
+        });
+        server.start();
+        try {
+            EsHttpClient client = new EsHttpClient(EsConfig.parse("jdbc:es://127.0.0.1:"
+                    + server.getAddress().getPort(), null));
+            AtomicLong clock = new AtomicLong();
+            EsMappingCache cache = new EsMappingCache(client, clock::get);
+            assertEquals(1, cache.get("records").get("generation"));
+            clock.set(TimeUnit.SECONDS.toNanos(59));
+            assertEquals(1, cache.get("records").get("generation"));
+            clock.set(TimeUnit.MINUTES.toNanos(1));
+            assertEquals(2, cache.get("records").get("generation"));
+            cache.close();
+            assertThrows(SQLException.class, () -> cache.get("records"));
+        } finally {
+            server.stop(0);
+        }
+    }
 
     @Test
     void preservesHttpStatusAndErrorBodyForGetAndPost() throws Exception {

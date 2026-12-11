@@ -1,6 +1,7 @@
 package org.dreamcat.elasticsearch.jdbc;
 
 import org.dreamcat.elasticsearch.client.EsHttpClient;
+import org.dreamcat.elasticsearch.client.EsMappingCache;
 import org.dreamcat.elasticsearch.client.EsSearchClient;
 import org.dreamcat.elasticsearch.client.EsUpdateClient;
 import org.dreamcat.elasticsearch.config.EsConfig;
@@ -21,15 +22,18 @@ public final class EsConnectionHandler implements InvocationHandler {
     private final EsSearchClient client;
     private final EsUpdateClient updateClient;
     private final EsHttpClient http;
+    private final EsMappingCache mappings;
+    private final EsScrollRegistry scrolls;
     private EsDatabaseMetaDataHandler metadata;
-    private boolean closed;
     private boolean autoCommit = true;
 
-    public EsConnectionHandler(EsConfig config) {
+    public EsConnectionHandler(EsConfig config, boolean supportsSearchFields) {
         this.config = config;
-        this.client = new EsSearchClient(config);
-        this.updateClient = new EsUpdateClient(config);
         this.http = new EsHttpClient(config);
+        this.mappings = new EsMappingCache(http);
+        this.client = new EsSearchClient(config, mappings, supportsSearchFields);
+        this.scrolls = new EsScrollRegistry(client);
+        this.updateClient = new EsUpdateClient(config);
     }
 
     @Override
@@ -39,15 +43,19 @@ public final class EsConnectionHandler implements InvocationHandler {
         }
         switch (method.getName()) {
             case "close":
-                closed = true;
+                try {
+                    scrolls.closeAll();
+                } finally {
+                    mappings.close();
+                }
                 return null;
             case "isClosed":
-                return closed;
+                return scrolls.isClosed();
             case "isValid":
                 if ((Integer) args[0] < 0) {
                     throw new SQLException("Timeout must not be negative");
                 }
-                if (closed) {
+                if (scrolls.isClosed()) {
                     return false;
                 }
                 try {
@@ -67,12 +75,13 @@ public final class EsConnectionHandler implements InvocationHandler {
                 }
                 return Proxy.newProxyInstance(EsConnectionHandler.class.getClassLoader(),
                         new Class<?>[]{Statement.class},
-                        new EsStatementHandler((Connection) proxy, client, updateClient));
+                        new EsStatementHandler((Connection) proxy, client, updateClient, scrolls));
             case "prepareStatement":
                 validatePreparedStatement(args);
                 return Proxy.newProxyInstance(EsConnectionHandler.class.getClassLoader(),
                         new Class<?>[]{PreparedStatement.class},
-                        new EsPreparedStatementHandler((Connection) proxy, client, updateClient, (String) args[0]));
+                        new EsPreparedStatementHandler((Connection) proxy, client, updateClient, scrolls,
+                                (String) args[0]));
             case "getMetaData":
                 return Proxy.newProxyInstance(EsConnectionHandler.class.getClassLoader(),
                         new Class<?>[]{DatabaseMetaData.class},
@@ -121,7 +130,7 @@ public final class EsConnectionHandler implements InvocationHandler {
     }
 
     private void checkOpen() throws SQLException {
-        if (closed) {
+        if (scrolls.isClosed()) {
             throw new SQLException("Connection is closed");
         }
     }
@@ -150,7 +159,7 @@ public final class EsConnectionHandler implements InvocationHandler {
 
     private EsDatabaseMetaDataHandler metadata(Connection connection) {
         if (metadata == null) {
-            metadata = new EsDatabaseMetaDataHandler(connection, config);
+            metadata = new EsDatabaseMetaDataHandler(connection, config, mappings);
         }
         return metadata;
     }

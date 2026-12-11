@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.dreamcat.common.json.JsonUtil;
 import org.junit.jupiter.api.Test;
 
 import java.sql.SQLException;
@@ -15,6 +16,75 @@ import java.util.List;
 import java.util.Map;
 
 class SqlQueryTest {
+
+    @Test
+    void translatesNestedConditionsAndOptionalScoreMode() throws Exception {
+        String sql = "SELECT r._id FROM records r WHERE NESTED(r.c_nested, "
+                + "r.c_nested.a > 1 AND r.c_nested.b = 'Alice'";
+        SqlQuery query = SqlQuery.parse(sql + ") ORDER BY SCORE() DESC");
+        Map<String, Object> body = query.searchBody((field, type) -> field + "." + type);
+        assertEquals("{\"nested\":{\"path\":\"c_nested\",\"query\":{\"bool\":{\"must\":["
+                        + "{\"range\":{\"c_nested.a\":{\"gt\":1}}},{\"term\":{\"c_nested.b.keyword\":\"Alice\"}}]}}}}",
+                JsonUtil.toJson(body.get("query")));
+        for (String mode : Arrays.asList("avg", "max", "min", "sum", "none")) {
+            String dsl = whereJson(sql + ", '" + mode + "')");
+            assertTrue(dsl.endsWith(",\"score_mode\":\"" + mode + "\"}}"), dsl);
+        }
+        for (String mode : Arrays.asList("max", "'median'", "1")) {
+            assertThrows(SQLSyntaxErrorException.class, () -> whereJson(sql + ", " + mode + ")"));
+        }
+    }
+
+    @Test
+    void translatesEqlLookupsInSqlWhereClauses() throws Exception {
+        String select = "SELECT p.my_field FROM records p WHERE p.my_field ";
+        String values = "(\"Value-1\", \"VALUE2\", \"VAL3\")";
+        String terms = "{\"terms\":{\"my_field\":[\"Value-1\",\"VALUE2\",\"VAL3\"]}}";
+        String insensitiveTerms = "{\"bool\":{\"should\":["
+                + "{\"term\":{\"my_field\":{\"value\":\"Value-1\",\"case_insensitive\":true}}},"
+                + "{\"term\":{\"my_field\":{\"value\":\"VALUE2\",\"case_insensitive\":true}}},"
+                + "{\"term\":{\"my_field\":{\"value\":\"VAL3\",\"case_insensitive\":true}}}],"
+                + "\"minimum_should_match\":1}}";
+        String negation = "{\"bool\":{\"must\":[{\"exists\":{\"field\":\"my_field\"}}],\"must_not\":[";
+        assertEquals(terms, whereJson(select + "IN " + values));
+        assertEquals(negation + terms + "]}}", whereJson(select + "NOT IN " + values));
+        assertEquals(insensitiveTerms, whereJson(select + "In /* modifier */ ~ " + values));
+        assertEquals(negation + insensitiveTerms + "]}}", whereJson(select + "NOT IN~ " + values));
+        assertEquals("{\"wildcard\":{\"my_field\":{\"value\":\"Val?\",\"case_insensitive\":true}}}",
+                whereJson(select + ": (\"Val?\")"));
+
+        String glob = whereJson(select + "LIKE (\"Value-*\", \"VALUE2\", \"VAL?\")");
+        assertTrue(glob.contains("\"my_field\":\"Value-*\""), glob);
+        assertTrue(glob.contains("\"my_field\":\"VAL?\""), glob);
+        String insensitiveGlob = whereJson(select + "LIKE~ (\"value-*\", \"value2\", \"val?\")");
+        assertTrue(insensitiveGlob.contains("\"value\":\"val?\",\"case_insensitive\":true"), insensitiveGlob);
+
+        String regex = whereJson(select + "REGEX (\"[vV]alue-[0-9]\", \"VALUE[^2].?\", \"VAL3\")");
+        assertTrue(regex.contains("\"regexp\":{\"my_field\":\"VALUE[^2].?\"}"), regex);
+        String insensitiveRegex = whereJson(select + "REGEX~ (\"value-[0-9]\", \"value[^2].?\", \"val3\")");
+        assertTrue(insensitiveRegex.contains("\"value\":\"value-[0-9]\",\"case_insensitive\":true"), insensitiveRegex);
+        assertEquals("{\"regexp\":{\"my_field\":\"a\\\\.b\"}}", whereJson(select + "REGEX 'a\\.b'"));
+    }
+
+    @Test
+    void preservesSqlTokensAroundExtendedPredicates() throws Exception {
+        SqlQuery query = SqlQuery.parse("SELECT p.my_field FROM records p WHERE "
+                + "(p.\"my_field\" REGEX~ ('O''Reilly.?', \"x)y\") OR regex = 'LIKE~ (ignored)') "
+                + "AND p.my_field LIKE 'old_%' ORDER BY p.my_field LIMIT 10");
+        Map<String, Object> body = query.searchBody((field, kind) -> field + "." + kind);
+        String dsl = JsonUtil.toJson(body.get("query"));
+        assertTrue(dsl.contains("\"regexp\":{\"my_field.keyword\":{\"value\":\"O'Reilly.?\""), dsl);
+        assertTrue(dsl.contains("\"value\":\"x)y\""), dsl);
+        assertTrue(dsl.contains("\"term\":{\"regex.keyword\":\"LIKE~ (ignored)\"}"), dsl);
+        assertTrue(dsl.contains("\"wildcard\":{\"my_field.text\":\"old?*\"}"), dsl);
+        assertEquals(10, body.get("size"));
+        assertThrows(SQLSyntaxErrorException.class, () -> whereJson("SELECT * FROM records WHERE name IN~ ()"));
+        assertThrows(SQLSyntaxErrorException.class, () -> whereJson("SELECT * FROM records WHERE name REGEX~ (42)"));
+    }
+
+    private static String whereJson(String sql) throws SQLException {
+        return JsonUtil.toJson(SqlQuery.parse(sql).body.get("query"));
+    }
 
     @Test
     void acceptsOnlyLiteralProbesWithoutFrom() throws Exception {
@@ -67,6 +137,36 @@ class SqlQueryTest {
         assertTrue(org.dreamcat.common.json.JsonUtil.toJson(
                         SqlQuery.parse("select c from records where c like 'a*?%'").body)
                 .contains("\"a\\\\*\\\\?*\""));
+    }
+
+    @Test
+    void translatesTopAndScoreSort() throws Exception {
+        SqlQuery query = SqlQuery.parse("SELECT TOP 2 first_name, last_name, emp_no FROM emp "
+                + "ORDER BY sCoRe() DESC, emp_no ASC");
+        assertEquals(2, query.body.get("size"));
+        assertEquals(Arrays.asList("first_name", "last_name", "emp_no"), query.columns);
+        assertEquals(Arrays.asList(Collections.singletonMap("_score", "desc"),
+                Collections.singletonMap("emp_no", "asc")), query.body.get("sort"));
+
+        SqlQuery wildcard = SqlQuery.parse("SELECT TOP 0 * FROM emp ORDER BY SCORE()");
+        assertTrue(wildcard.allColumns);
+        assertEquals(0, wildcard.body.get("size"));
+        assertEquals(Collections.singletonList(Collections.singletonMap("_score", "asc")), wildcard.body.get("sort"));
+    }
+
+    @Test
+    void rejectsIncompatibleTopClausesAndScoreArguments() {
+        SQLException conflict = assertThrows(SQLException.class,
+                () -> SqlQuery.parse("SELECT TOP 2 * FROM emp LIMIT 1"));
+        assertTrue(conflict.getMessage().contains("TOP and LIMIT"));
+        for (String count : Arrays.asList("-1", "2.5", "2147483648", "18446744073709551616", "2 PERCENT",
+                "2 WITH TIES")) {
+            assertThrows(SQLException.class, () -> SqlQuery.parse("SELECT TOP " + count + " * FROM emp"), count);
+        }
+        assertThrows(SQLException.class, () -> SqlQuery.parse(
+                "SELECT TOP 2 * FROM emp WITH SCROLL export KEEP ALIVE '1m' BATCH SIZE 2"));
+        assertThrows(SQLException.class, () -> SqlQuery.parse("SELECT * FROM emp ORDER BY SCORE(emp_no)"));
+        assertThrows(SQLException.class, () -> SqlQuery.parse("SELECT * FROM emp ORDER BY SCORE(*)"));
     }
 
     @Test

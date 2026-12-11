@@ -15,9 +15,13 @@ public final class SqlCommands {
     }
 
     public static SqlCommand parse(String sql, String catalog) throws SQLException {
-        Statement statement = SqlSupport.parse(sql);
+        SqlPagination pagination = SqlPagination.parse(sql);
+        if (pagination.command != null) {
+            return pagination.command;
+        }
+        Statement statement = SqlSupport.parse(SqlPredicates.normalize(pagination.sql));
         if (statement instanceof Select) {
-            return SqlQuery.from((Select) statement, catalog);
+            return SqlQuery.from((Select) statement, catalog, pagination);
         }
         if (statement instanceof Update) {
             return SqlUpdate.from((Update) statement, catalog);

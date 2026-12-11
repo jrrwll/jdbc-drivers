@@ -1,5 +1,6 @@
 package org.dreamcat.elasticsearch;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.BatchUpdateException;
@@ -25,7 +27,9 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -527,6 +531,117 @@ class DriverIntegrationTest {
     }
 
     @Test
+    void sharesMappingAcrossStatementsAndKeepsMappedTypesForEmptyResults() throws Exception {
+        AtomicInteger mappingRequests = new AtomicInteger();
+        AtomicBoolean empty = new AtomicBoolean();
+        server.createContext("/typed/_mapping", exchange -> {
+            mappingRequests.incrementAndGet();
+            reply(exchange, "{\"typed\":{\"mappings\":{\"properties\":{"
+                    + "\"total\":{\"type\":\"long\"},\"unsigned\":{\"type\":\"unsigned_long\"},"
+                    + "\"payload\":{\"type\":\"binary\"},\"updated_at\":{\"type\":\"date_nanos\"}}}}}");
+        });
+        server.createContext("/typed/_search", exchange -> reply(exchange, empty.get() ? "{\"hits\":{\"hits\":[]}}"
+                : "{\"hits\":{\"hits\":[{\"_source\":{\"total\":42,\"unsigned\":18446744073709551615,"
+                  + "\"payload\":\"AQI=\"},\"fields\":{\"updated_at\":[\"2026-12-11T12:00:00.123456789Z\"]}}]}}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement first = connection.createStatement(); Statement second = connection.createStatement()) {
+            try (ResultSet rows = first.executeQuery("SELECT total, unsigned, payload, updated_at FROM typed")) {
+                assertEquals(Types.BIGINT, rows.getMetaData().getColumnType(1));
+                assertEquals(Long.class.getName(), rows.getMetaData().getColumnClassName(1));
+                assertEquals(Types.VARBINARY, rows.getMetaData().getColumnType(3));
+                assertEquals(Types.TIMESTAMP, rows.getMetaData().getColumnType(4));
+                assertTrue(rows.next());
+                assertEquals(42L, rows.getObject(1));
+                assertEquals(new BigInteger("18446744073709551615"), rows.getObject(2));
+                assertArrayEquals(new byte[]{1, 2}, rows.getBytes(3));
+                assertEquals(Timestamp.from(Instant.parse("2026-12-11T12:00:00.123456789Z")), rows.getObject(4));
+            }
+            empty.set(true);
+            try (ResultSet rows = second.executeQuery("SELECT TOP 0 total AS amount FROM typed")) {
+                assertFalse(rows.next());
+                assertEquals("amount", rows.getMetaData().getColumnLabel(1));
+                assertEquals(Types.BIGINT, rows.getMetaData().getColumnType(1));
+            }
+            try (ResultSet columns = connection.getMetaData().getColumns(null, null, "typed", "total")) {
+                assertTrue(columns.next());
+                assertEquals(Types.BIGINT, columns.getInt("DATA_TYPE"));
+            }
+            assertEquals(1, mappingRequests.get());
+        }
+        try (Connection connection = DriverManager.getConnection(
+                url); Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT total FROM typed")) {
+            assertEquals(Types.BIGINT, rows.getMetaData().getColumnType(1));
+            assertEquals(2, mappingRequests.get());
+        }
+    }
+
+    @Test
+    void readsSourceDatesOnEsBeforeSearchFields() throws Exception {
+        server.removeContext("/");
+        server.createContext("/", exchange -> reply(exchange,
+                "{\"cluster_name\":\"test-cluster\",\"version\":{\"number\":\"7.9.3\"}}"));
+        server.removeContext("/records/_mapping");
+        server.createContext("/records/_mapping", exchange -> reply(exchange,
+                "{\"records\":{\"mappings\":{\"properties\":{\"score\":{\"type\":\"date\"}}}}}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT score FROM records")) {
+            assertEquals(Types.TIMESTAMP, rows.getMetaData().getColumnType(1));
+            assertTrue(rows.next());
+            assertEquals(new Timestamp(42L), rows.getObject(1));
+            assertFalse(body.get().containsKey("fields"));
+        }
+    }
+
+    @Test
+    void executesPreparedEqlPredicatesWithMappedKeywordFields() throws Exception {
+        server.removeContext("/records/_mapping");
+        server.createContext("/records/_mapping", exchange -> reply(exchange,
+                "{\"records\":{\"mappings\":{\"properties\":{\"my_field\":{\"type\":\"text\","
+                        + "\"fields\":{\"raw\":{\"type\":\"keyword\"}}}}}}}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                PreparedStatement statement = connection.prepareStatement("SELECT r._id FROM records r "
+                        + "WHERE r.my_field IN~ (?, \"LIT?\") AND r.my_field REGEX~ ?")) {
+            statement.setString(1, "O'Reilly");
+            statement.setString(2, "value-[0-9].?");
+            try (ResultSet rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+            }
+            String dsl = JsonUtil.toJson(body.get().get("query"));
+            assertTrue(dsl.contains("\"term\":{\"my_field.raw\":{\"value\":\"O'Reilly\",\"case_insensitive\":true}"),
+                    dsl);
+            assertTrue(dsl.contains("\"value\":\"LIT?\""), dsl);
+            assertTrue(dsl.contains("\"regexp\":{\"my_field.raw\":{\"value\":\"value-[0-9].?\","
+                    + "\"case_insensitive\":true}"), dsl);
+        }
+    }
+
+    @Test
+    void sendsPreparedNestedQueryWithMappedKeywordField() throws Exception {
+        server.removeContext("/records/_mapping");
+        server.createContext("/records/_mapping", exchange -> reply(exchange,
+                "{\"records\":{\"mappings\":{\"properties\":{\"c_nested\":{\"type\":\"nested\",\"properties\":{"
+                        + "\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"text\","
+                        + "\"fields\":{\"raw\":{\"type\":\"keyword\"}}}}}}}}}"));
+        try (Connection connection = DriverManager.getConnection(url);
+                PreparedStatement statement = connection.prepareStatement("SELECT r._id FROM records r "
+                        + "WHERE NESTED(r.c_nested, r.c_nested.a > ? AND r.c_nested.b = ?, ?) "
+                        + "ORDER BY SCORE() DESC")) {
+            statement.setInt(1, 1);
+            statement.setString(2, "Alice");
+            statement.setString(3, "max");
+            try (ResultSet rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+            }
+            assertEquals("{\"nested\":{\"path\":\"c_nested\",\"query\":{\"bool\":{\"must\":["
+                            + "{\"range\":{\"c_nested.a\":{\"gt\":1}}},{\"term\":{\"c_nested.b.raw\":\"Alice\"}}]}},"
+                            + "\"score_mode\":\"max\"}}",
+                    JsonUtil.toJson(body.get().get("query")));
+        }
+    }
+
+    @Test
     void usesOriginalWhereFieldWhenMappingAccessIsDenied() throws Exception {
         server.removeContext("/records/_mapping");
         server.createContext("/records/_mapping", exchange -> reply(exchange, 403, "{\"error\":\"forbidden\"}"));
@@ -535,6 +650,7 @@ class DriverIntegrationTest {
                 ResultSet rows = statement.executeQuery("SELECT _id FROM records WHERE user.name = 'Ada'")) {
             assertTrue(rows.next());
             assertEquals("{\"term\":{\"user.name\":\"Ada\"}}", JsonUtil.toJson(body.get().get("query")));
+            assertEquals("01000", statement.getWarnings().getSQLState());
         }
     }
 

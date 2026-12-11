@@ -1,5 +1,6 @@
 package org.dreamcat.elasticsearch;
 
+import org.dreamcat.common.json.JsonUtil;
 import org.dreamcat.elasticsearch.client.EsHttpClient;
 import org.dreamcat.elasticsearch.config.EsConfig;
 import org.dreamcat.elasticsearch.jdbc.EsConnectionHandler;
@@ -10,6 +11,7 @@ import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.Map;
 import java.util.Properties;
 import java.util.logging.Logger;
 
@@ -36,10 +38,21 @@ public class Driver implements java.sql.Driver {
             return null;
         }
         EsConfig config = EsConfig.parse(url, info);
-        new EsHttpClient(config).get("/");
+        String root = new EsHttpClient(config).get("/");
         return (Connection) Proxy.newProxyInstance(
                 Driver.class.getClassLoader(), new Class<?>[]{Connection.class},
-                new EsConnectionHandler(config));
+                new EsConnectionHandler(config, supportsSearchFields(root)));
+    }
+
+    private static boolean supportsSearchFields(String root) {
+        try {
+            Map<String, Object> response = JsonUtil.fromJsonObject(root);
+            Object version = response == null ? null : response.get("version");
+            Object number = version instanceof Map ? ((Map<?, ?>) version).get("number") : null;
+            return !(number instanceof String) || !((String) number).matches("7\\.[0-9]\\..*");
+        } catch (Exception ignored) {
+            return true;
+        }
     }
 
     @Override

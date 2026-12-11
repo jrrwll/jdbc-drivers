@@ -37,6 +37,9 @@ final class EsResultSetHandler implements InvocationHandler {
             return JdbcSupport.objectMethod(proxy, method, args, "ESResultSet");
         }
         switch (method.getName()) {
+            case "getLastSortValues":
+                checkOpen();
+                return result.lastSortValues();
             case "next":
                 checkOpen();
                 if (row + 1 < result.rows.size()) {

@@ -2,6 +2,7 @@ package org.dreamcat.elasticsearch.jdbc;
 
 import org.dreamcat.elasticsearch.client.EsSearchClient;
 import org.dreamcat.elasticsearch.client.EsUpdateClient;
+import org.dreamcat.elasticsearch.sql.SqlTokens;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -25,15 +26,17 @@ final class EsPreparedStatementHandler implements InvocationHandler {
     private final Connection connection;
     private final EsStatementExecutor executor;
     private final String sql;
+    private final List<Integer> parameterPositions;
     private final Map<Integer, Object> parameters = new LinkedHashMap<>();
     private final List<String> batch = new ArrayList<>();
     private boolean closed;
 
     EsPreparedStatementHandler(Connection connection, EsSearchClient searchClient, EsUpdateClient updateClient,
-            String sql) {
+            EsScrollRegistry scrolls, String sql) {
         this.connection = connection;
-        this.executor = new EsStatementExecutor(connection, searchClient, updateClient);
+        this.executor = new EsStatementExecutor(connection, searchClient, updateClient, scrolls);
         this.sql = sql;
+        this.parameterPositions = SqlTokens.parameters(sql);
     }
 
     @Override
@@ -159,42 +162,16 @@ final class EsPreparedStatementHandler implements InvocationHandler {
 
     private String render() throws SQLException {
         StringBuilder out = new StringBuilder(sql.length() + 16);
-        boolean single = false;
-        boolean quoted = false;
+        int start = 0;
         int index = 0;
-        for (int i = 0; i < sql.length(); i++) {
-            char c = sql.charAt(i);
-            if (single) {
-                out.append(c);
-                if (c == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        out.append(sql.charAt(++i));
-                    } else {
-                        single = false;
-                    }
-                }
-            } else if (quoted) {
-                out.append(c);
-                if (c == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
-                        out.append(sql.charAt(++i));
-                    } else {
-                        quoted = false;
-                    }
-                }
-            } else if (c == '\'') {
-                single = true;
-                out.append(c);
-            } else if (c == '"') {
-                quoted = true;
-                out.append(c);
-            } else if (c == '?') {
-                out.append(literalSql(parameters.get(++index)));
-            } else {
-                out.append(c);
+        for (int position : parameterPositions) {
+            if (!parameters.containsKey(++index)) {
+                throw new SQLException("Parameter " + index + " is not bound");
             }
+            out.append(sql, start, position).append(literalSql(parameters.get(index)));
+            start = position + 1;
         }
-        return out.toString();
+        return out.append(sql, start, sql.length()).toString();
     }
 
     private static String literalSql(Object value) throws SQLException {
@@ -254,7 +231,7 @@ final class EsPreparedStatementHandler implements InvocationHandler {
                 (metaProxy, method, args) -> {
                     switch (method.getName()) {
                         case "getParameterCount":
-                            return countParameters();
+                            return parameterPositions.size();
                         case "getParameterMode":
                             return ParameterMetaData.parameterModeIn;
                         case "getParameterType":
@@ -287,39 +264,6 @@ final class EsPreparedStatementHandler implements InvocationHandler {
                             throw JdbcSupport.unsupported(method);
                     }
                 });
-    }
-
-    private int countParameters() {
-        int count = 0;
-        boolean single = false;
-        boolean quoted = false;
-        for (int i = 0; i < sql.length(); i++) {
-            char c = sql.charAt(i);
-            if (single) {
-                if (c == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        single = false;
-                    }
-                }
-            } else if (quoted) {
-                if (c == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
-                        i++;
-                    } else {
-                        quoted = false;
-                    }
-                }
-            } else if (c == '\'') {
-                single = true;
-            } else if (c == '"') {
-                quoted = true;
-            } else if (c == '?') {
-                count++;
-            }
-        }
-        return count;
     }
 
     private void checkOpen() throws SQLException {

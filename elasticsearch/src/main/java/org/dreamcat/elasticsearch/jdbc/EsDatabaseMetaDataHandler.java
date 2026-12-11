@@ -2,7 +2,9 @@ package org.dreamcat.elasticsearch.jdbc;
 
 import org.dreamcat.common.json.JsonUtil;
 import org.dreamcat.elasticsearch.Driver;
+import org.dreamcat.elasticsearch.client.EsFieldResolver;
 import org.dreamcat.elasticsearch.client.EsHttpClient;
+import org.dreamcat.elasticsearch.client.EsMappingCache;
 import org.dreamcat.elasticsearch.client.SearchResult;
 import org.dreamcat.elasticsearch.config.EsConfig;
 import org.dreamcat.elasticsearch.sql.SqlSupport;
@@ -43,13 +45,15 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
     private final Connection connection;
     private final EsConfig config;
     private final EsHttpClient http;
+    private final EsMappingCache mappingCache;
     private final String url;
     private Map<String, Object> rootInfo;
 
-    EsDatabaseMetaDataHandler(Connection connection, EsConfig config) {
+    EsDatabaseMetaDataHandler(Connection connection, EsConfig config, EsMappingCache mappingCache) {
         this.connection = connection;
         this.config = config;
         this.http = new EsHttpClient(config);
+        this.mappingCache = mappingCache;
         this.url = config.urlPrefix + config.endpoint.substring(config.endpoint.indexOf(':') + 1);
     }
 
@@ -199,8 +203,7 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
             if (!validTable(exactTable) || !config.allowsIndex(exactTable)) {
                 return rows(COLUMN_COLUMNS, columnRows);
             }
-            addColumnsFromMappings(object(http.get("/" + exactTable + "/_mapping")), tablePattern, columnPattern,
-                    columnRows);
+            addColumnsFromMappings(mappingCache.get(exactTable), tablePattern, columnPattern, columnRows);
         } else if (config.hasIndexFilter()) {
             for (Object entry : array(http.get("/_cat/indices?format=json&h=index"))) {
                 if (!(entry instanceof Map)) {
@@ -211,8 +214,7 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
                         || !config.allowsIndex((String) name) || !matches((String) name, tablePattern)) {
                     continue;
                 }
-                addColumnsFromMappings(object(http.get("/" + name + "/_mapping")), tablePattern, columnPattern,
-                        columnRows);
+                addColumnsFromMappings(mappingCache.get((String) name), tablePattern, columnPattern, columnRows);
             }
         } else {
             addColumnsFromMappings(object(http.get("/_mapping")), tablePattern, columnPattern, columnRows);
@@ -240,12 +242,10 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
                 id.put("IS_GENERATEDCOLUMN", "NO");
                 columnRows.add(id);
             }
-            Map<?, ?> mapping = (Map<?, ?>) index.getValue();
-            Object nested = mapping.get("mappings");
-            Object properties = nested instanceof Map ? ((Map<?, ?>) nested).get("properties") : null;
+            Map<?, ?> properties = EsFieldResolver.properties(index.getValue());
             int[] ordinal = {1};
-            if (properties instanceof Map) {
-                addColumns(index.getKey(), clusterName(), "", (Map<?, ?>) properties,
+            if (!properties.isEmpty()) {
+                addColumns(index.getKey(), clusterName(), "", properties, properties,
                         columnPattern, ordinal, columnRows);
             }
             if (matches("_source", columnPattern)) {
@@ -331,24 +331,31 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
         }
     }
 
-    private static void addColumns(String index, String catalog, String prefix, Map<?, ?> properties, String pattern,
-            int[] ordinal, List<Map<String, Object>> rows) {
+    private static void addColumns(String index, String catalog, String prefix, Map<?, ?> properties,
+            Map<?, ?> rootProperties, String pattern, int[] ordinal, List<Map<String, Object>> rows)
+            throws SQLException {
         for (Map.Entry<?, ?> entry : properties.entrySet()) {
             if (!(entry.getKey() instanceof String) || !(entry.getValue() instanceof Map)) {
                 continue;
             }
             String name = prefix.isEmpty() ? (String) entry.getKey() : prefix + "." + entry.getKey();
             Map<?, ?> definition = (Map<?, ?>) entry.getValue();
-            Object type = definition.get("type");
-            if (type instanceof String) {
+            Object declaredType = definition.get("type");
+            String type = declaredType instanceof String ? (String) declaredType : null;
+            if ("alias".equals(type)) {
+                type = EsFieldResolver.mappingType(EsFieldResolver.resolvedDefinition(rootProperties, name));
+            }
+            if (type != null) {
                 ordinal[0]++;
             }
-            if (type instanceof String && matches(name, pattern)) {
+            if (type != null && matches(name, pattern)) {
+                SearchResult.ColumnType columnType = SearchResult.ColumnType.fromMapping(type);
                 Map<String, Object> row = row("TABLE_NAME", index);
                 row.put("TABLE_CAT", catalog);
                 row.put("COLUMN_NAME", name);
-                row.put("DATA_TYPE", jdbcType((String) type));
-                row.put("TYPE_NAME", type);
+                row.put("DATA_TYPE", columnType.jdbcType);
+                row.put("TYPE_NAME", columnType.typeName);
+                row.put("COLUMN_SIZE", columnType.precision);
                 row.put("NULLABLE", DatabaseMetaData.columnNullableUnknown);
                 row.put("IS_NULLABLE", "");
                 row.put("ORDINAL_POSITION", ordinal[0]);
@@ -358,11 +365,11 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
             }
             Object childProperties = definition.get("properties");
             if (childProperties instanceof Map) {
-                addColumns(index, catalog, name, (Map<?, ?>) childProperties, pattern, ordinal, rows);
+                addColumns(index, catalog, name, (Map<?, ?>) childProperties, rootProperties, pattern, ordinal, rows);
             }
             Object multiFields = definition.get("fields");
             if (multiFields instanceof Map) {
-                addColumns(index, catalog, name, (Map<?, ?>) multiFields, pattern, ordinal, rows);
+                addColumns(index, catalog, name, (Map<?, ?>) multiFields, rootProperties, pattern, ordinal, rows);
             }
         }
     }
@@ -476,37 +483,6 @@ final class EsDatabaseMetaDataHandler implements InvocationHandler {
             regex.append(Pattern.quote("\\"));
         }
         return Pattern.compile(regex.append('$').toString()).matcher(value).matches();
-    }
-
-    private static int jdbcType(String type) {
-        switch (type) {
-            case "long":
-            case "unsigned_long":
-                return Types.BIGINT;
-            case "integer":
-                return Types.INTEGER;
-            case "short":
-                return Types.SMALLINT;
-            case "byte":
-                return Types.TINYINT;
-            case "float":
-            case "half_float":
-                return Types.FLOAT;
-            case "double":
-            case "scaled_float":
-                return Types.DOUBLE;
-            case "boolean":
-                return Types.BOOLEAN;
-            case "date":
-            case "date_nanos":
-                return Types.TIMESTAMP;
-            case "binary":
-                return Types.BINARY;
-            case "text":
-                return Types.LONGVARCHAR;
-            default:
-                return Types.VARCHAR;
-        }
     }
 
     private static ResultSet rows(List<String> columns, List<Map<String, Object>> data) {

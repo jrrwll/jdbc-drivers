@@ -17,9 +17,10 @@ final class EsStatementHandler implements InvocationHandler {
     private final EsStatementExecutor executor;
     private boolean closed;
 
-    EsStatementHandler(Connection connection, EsSearchClient searchClient, EsUpdateClient updateClient) {
+    EsStatementHandler(Connection connection, EsSearchClient searchClient, EsUpdateClient updateClient,
+            EsScrollRegistry scrolls) {
         this.connection = connection;
-        this.executor = new EsStatementExecutor(connection, searchClient, updateClient);
+        this.executor = new EsStatementExecutor(connection, searchClient, updateClient, scrolls);
     }
 
     @Override

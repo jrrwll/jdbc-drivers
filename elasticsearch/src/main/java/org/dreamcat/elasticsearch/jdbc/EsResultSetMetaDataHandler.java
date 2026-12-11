@@ -60,11 +60,14 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
             case "isCaseSensitive":
             case "isSearchable":
             case "isCurrency":
-            case "isSigned":
                 return false;
+            case "isSigned":
+                SearchResult.ColumnType numericType = columnType(check(args) - 1);
+                return numericType != null && numericType.signed;
             case "getColumnDisplaySize":
-                return 0;
             case "getPrecision":
+                SearchResult.ColumnType preciseType = columnType(check(args) - 1);
+                return preciseType == null ? 0 : preciseType.precision;
             case "getScale":
                 return 0;
             case "unwrap":
@@ -117,7 +120,8 @@ final class EsResultSetMetaDataHandler implements InvocationHandler {
     private String typeName(int index) {
         SearchResult.ColumnType columnType = columnType(index);
         if (columnType != null) {
-            return columnType.typeName;
+            return columnType == SearchResult.ColumnType.SOURCE ? columnType.typeName
+                    : columnType.typeName.toUpperCase(Locale.ROOT);
         }
         Object value = firstValue(index);
         return value == null ? "VARCHAR" : value.getClass().getSimpleName().toUpperCase(Locale.ROOT);
